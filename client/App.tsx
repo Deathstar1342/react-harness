@@ -570,6 +570,7 @@ export function Conversation({
                     const recovery=await request<RecoveryView>(`/chats/${id(chatId)}/recovery`);
                     if(recovery.continuation) {
                       setRecoveryOpen(true);
+                      requestAnimationFrame(()=>{const element=document.getElementById('chat-recovery');element?.scrollIntoView({block:'nearest'});element?.focus();});
                       return;
                     }
                     await post(`/chats/${id(chatId)}/control`, {action:"resume"});

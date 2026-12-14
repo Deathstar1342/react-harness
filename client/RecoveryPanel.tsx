@@ -21,7 +21,9 @@ export function RecoveryContent({view,stale,onNavigate,onResume,resumePending}:{
       {view.continuation.requirements?.length ? <details><summary>Original requirements</summary><ul>{view.continuation.requirements.map((item,index)=><li key={index}>{item}</li>)}</ul></details> : null}
       {view.continuation.evidence.length>0&&<details><summary>Historical tool evidence</summary><ul>{view.continuation.evidence.map(item=><li key={item.eventId}>Event #{item.eventId} · {item.tool?.replaceAll('_',' ')??'Tool unavailable'} · {item.status} {item.path} {item.destination&&`→ ${item.destination}`}{item.report&&` · Historical test report ${item.report}`}</li>)}</ul></details>}
       {view.continuation.partial&&<p>Some original evidence is unavailable or omitted.</p>}
-      {view.continuation.precondition&&onResume&&<button disabled={stale||resumePending} onClick={()=>onResume(view.continuation!.precondition!)}>Resume this assignment</button>}
+      {view.continuation.precondition&&onResume
+        ? <button disabled={stale||resumePending} onClick={()=>onResume(view.continuation!.precondition!)}>Resume this assignment</button>
+        : <p className="muted">Direct assignment resume is unavailable when an assignment was superseded or lacks a verified interruption receipt. Send a message in the chat box below to continue with fresh guidance.</p>}
     </section>}
     {view.goal&&<p>Goal: {view.goal.status.replaceAll('_',' ')} · revision {view.goal.revision} · {view.goal.eventId?`Event #${view.goal.eventId}`:'Original event unavailable'}. {view.goal.status==='completed'?'Existing runtime acceptance; unobserved requirements are not proven.':''} {view.goal.uncertainEventIds.length>0&&`Uncertain effect events: ${view.goal.uncertainEventIds.map(id=>'#'+id).join(', ')}.`} {view.goal.truncated&&'Goal evidence is incomplete.'} <button className="text-button" onClick={()=>onNavigate('plan')}>Review goal and original assignment</button></p>}
     {incomplete&&<p role="status">Some evidence is omitted or unavailable. Missing history never proves work finished or never started.</p>}

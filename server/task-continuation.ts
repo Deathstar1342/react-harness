@@ -17,7 +17,7 @@ const planRef = z.object({planId:id,planVersion:uint,phaseId:id,stepId:id});
 const names = z.array(z.string().max(1024)).max(100);
 const assignmentShape = z.object({objective:z.string().min(1).max(4096),acceptanceCriteria:names,paths:names,planStep:planRef});
 const controlShape = z.strictObject({
-  eventId, interruptionEventId:eventId.optional(), kind:z.enum(['pause','interrupt','restart','budget','resume']),
+  eventId, interruptionEventId:eventId.optional(), kind:z.enum(['pause','interrupt','restart','budget','error','resume']),
   frameId:id, generation:uint, binding:digest,
 });
 export type ContinuationControl = z.infer<typeof controlShape>;

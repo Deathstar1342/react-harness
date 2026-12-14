@@ -372,10 +372,41 @@ export class Runtime {
       existing.planOnly = mode === 'plan';
       existing.humanMessageIds = [...(existing.humanMessageIds ?? []), humanMessage.id];
 
+      const btw = /^\/btw(?:\s|$)/.test(text);
+      const topFrame = existing.frames.at(-1)!;
+      const lastMessage = topFrame.messages.at(-1);
+      const waitingOnAskUser = chat.status === 'paused' && lastMessage?.role === 'tool' &&
+        topFrame.messages.some(message => message.role === 'assistant' &&
+          message.tool_calls?.some(call => call.id === lastMessage.tool_call_id && call.function.name === 'ask_user'));
+      const currentGoal = goalOf(this.store, chatId);
+      const ordinaryReply = !this.active.has(chatId) && !btw && !existing.steering.length &&
+        !existing.continuationControl &&
+        !existing.frames.some(frame => frame.pending || frame.queuedCalls?.length) &&
+        !(currentGoal && ['paused', 'blocked'].includes(currentGoal.status)) &&
+        (chat.status === 'idle' || waitingOnAskUser);
+
+      this.store.invalidateApprovals(chatId);
+      if (ordinaryReply) {
+        const cleanObjective = text.replace(/^\/plan\s*/, '').replace(/^\/btw\s*/, '').trim();
+        if (!building && !waitingOnAskUser && !currentGoal &&
+            !this.store.plan(chatId).phases.some(phase => phase.steps.length) &&
+            !existing.frames.some(frame => frame.messages.some(message => message.role === 'assistant' && message.tool_calls?.length))) {
+          existing.objective = cleanObjective;
+        }
+        const updatedFrame: Frame = {
+          ...topFrame,
+          messages: [...topFrame.messages, { role: 'user', content: text }],
+        };
+        existing.frames = [...existing.frames.slice(0, -1), updatedFrame];
+        existing.generation++;
+        this.store.setState(`run:${chatId}`, existing);
+        this.store.setState(`native:frame:${chatId}:${updatedFrame.id}`, updatedFrame.messages);
+        return existing;
+      }
+
       existing.steering.push(text.replace(/^\/btw\s*/, '') || text);
       existing.generation++;
 
-      this.store.invalidateApprovals(chatId);
       this.store.setState(`run:${chatId}`, existing);
       this.store.event(chatId, 'steering', { content: text, delivered: false });
       return existing;
@@ -460,9 +491,14 @@ export class Runtime {
         const failure = (error instanceof Error ? error.message : 'Run failed') + cleanupFailure;
         try {
         this.store.transaction(()=>{
-        for (const frame of this.load(chatId)?.frames ?? []) this.store.progress(chatId, frame.planStep, frame.id, 'blocked', 'error', 'Run stopped with an error; inspect recorded evidence.');
+        const failedState = this.load(chatId);
+        for (const frame of failedState?.frames ?? []) this.store.progress(chatId, frame.planStep, frame.id, 'blocked', 'error', 'Run stopped with an error; inspect recorded evidence.');
         this.store.updateChat(chatId, { status: 'error' });
         goalStatus(this.store,chatId,'blocked',failure);
+        if (failedState && !failedState.frames.some(frame => frame.pending || frame.queuedCalls?.length)) {
+          recordContinuationControl(this.store, chatId, failedState, 'error');
+          if (failedState.continuationControl) this.save(chatId, failedState);
+        }
         const message = this.store.message(
           chatId,
           'system',

@@ -103,6 +103,8 @@ export async function createApp(options: AppOptions) {
         pendingChanges.set(key,setTimeout(async()=> {
           pendingChanges.delete(key);
           if (closing || removedProjects.has(projectId)) return;
+          const info = await stat(path.join(project.path,file)).catch(()=>undefined);
+          if (info?.isDirectory()) return;
           const ownWrite = recentWrites.get(key);
           if (ownWrite) {
             const current = await tools.read(project.path,file).catch(()=>undefined);

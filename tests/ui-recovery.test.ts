@@ -26,4 +26,14 @@ describe('recovery UI semantics',()=>{
       store.event(chat.id,'steering',{content:'private'});expect(recoveryFreshness(view,store.detail(chat.id))).toBe(false);
     }finally{store.close();}
   });
+  it('explains how to continue via the chat box when scoped coder continuation is unavailable',()=>{
+    const store=new Store(':memory:');try{
+      const project=store.createProject('p','/p'),chat=store.createChat(project.id,'c','review');store.initializePlanning();
+      const view=recoveryView(store,chat.id);
+      view.continuation={status:'unavailable',reason:'Original Coder assignment, delegation or Plan ownership could not be verified.',evidence:[],partial:true};
+      const html=renderToStaticMarkup(createElement(RecoveryContent,{view,stale:false,onNavigate:()=>{}}));
+      expect(html).toContain('Send a message in the chat box below to continue with fresh guidance.');
+      expect(html).not.toContain('Resume this assignment');
+    }finally{store.close();}
+  });
 });
