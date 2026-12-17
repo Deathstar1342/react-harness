@@ -66,7 +66,7 @@ it('uses one checkout database and settings file and refuses to replace an estab
   expect(first.config.dataDir).toBe(t.home);
   const store=new Store(path.join(t.home,'state.sqlite'));
   const project=store.createProject('Keep',t.other),chat=store.createChat(project.id,'Keep','review');store.close();
-  const response=await first.app.inject({method:'PATCH',url:'/api/provider-settings',headers:{...headers,authorization:'Bearer '+first.auth.token},payload:{apiKey:'new-synthetic',models:{architect:'new-default'}}});
+  const response=await first.app.inject({method:'PATCH',url:'/api/provider-settings',headers:{...headers,authorization:'Bearer '+first.auth.token},payload:{apiKey:'new-synthetic',models:{agent:'new-default'}}});
   expect(response.statusCode).toBe(200);expect(response.body).not.toContain('new-synthetic');
   expect(readFileSync(path.join(t.cwd,'.env'),'utf8')).toContain('new-synthetic');
   expect(existsSync(path.join(t.home,'profile'))).toBe(false);
@@ -102,7 +102,7 @@ it('copies the old selected database and personal skills without using the old c
   const original=readFileSync(source);
   const first=await start(options);
   expect(first.config.dataDir).toBe(t.home);
-  expect(first.config.models.architect).toBe('checkout');
+  expect(first.config.models.agent).toBe('checkout');
   expect(readFileSync(path.join(t.home,'skills','sample','SKILL.md'),'utf8')).toBe('saved skill');
   expect(readFileSync(path.join(t.home,'artifact.txt'),'utf8')).toBe('retained evidence');
   expect(existsSync(path.join(t.home,'profile'))).toBe(false);

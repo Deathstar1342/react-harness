@@ -8,8 +8,7 @@ import type { Action, CompletionResult, ModelProvider, ToolService } from '../sh
 
 const action = (name: string,args: Record<string,unknown> = {}): CompletionResult => (nativeReply(name,args));
 const final = (message = 'Done'): CompletionResult => (nativeReply('submit_completion',{summary:message},message));
-const delegate = () => action('delegate',{objective:'Change the label',acceptanceCriteria:['Preserve manual edits']});
-const verdict = () => action('review_result',{verdict:'pass',findings:[]});
+const delegate = () => action('spawn_subagent',{mode:'worker',task:'Change the label'});
 const stores: Store[] = [];
 afterEach(()=>{for (const store of stores.splice(0)) store.close();});
 function setup(responses: Array<CompletionResult | (()=>Promise<CompletionResult>)>,mode: 'review'|'balanced'|'autonomous' = 'review') {
@@ -34,27 +33,27 @@ function setup(responses: Array<CompletionResult | (()=>Promise<CompletionResult
   return {store,chat,executed,runtime,tools,provider,config,hooks,change:()=>{current='manual';}};
 }
 
-describe('durable architect orchestration',()=> {
-  it('waits for approval, executes once, reviews the coder, and completes through the architect',async()=> {
-    const t = setup([delegate(),action('write_file',{path:'label.txt',content:'new',baseHash:hash('old')}),final('Changed label'),verdict(),final('Change reviewed')]);
+describe('durable agent and subagent orchestration',()=> {
+  it('waits for approval, executes once in a subagent, and completes through the primary agent',async()=> {
+    const t = setup([delegate(),action('write_file',{path:'label.txt',content:'new',baseHash:hash('old')}),final('Changed label'),final('Change reviewed')]);
     await t.runtime.submit(t.chat.id,'Change the label'); await t.runtime.wait(t.chat.id);
     expect(t.store.chat(t.chat.id).status).toBe('awaiting_approval'); expect(t.executed).toEqual([]);
     const approval = t.store.approvals(t.chat.id)[0]; expect(approval.inspection.diff).toBe('old->new');
     await t.runtime.decide(approval.id,'approve'); await t.runtime.wait(t.chat.id);
     expect(t.executed.map(item=>item.name)).toEqual(['write_file']);
     expect(t.store.chat(t.chat.id).status).toBe('idle');
-    expect(t.store.messages(t.chat.id).at(-1)?.role).toBe('architect');
-    expect(t.store.events(t.chat.id).some(event=>event.type==='review')).toBe(true);
+    expect(t.store.messages(t.chat.id).at(-1)?.role).toBe('agent');
+    expect(t.store.events(t.chat.id).some(event=>event.type==='subagent_completed')).toBe(true);
     await expect(t.runtime.decide(approval.id,'approve')).rejects.toThrow('no longer pending');
   });
   it('invalidates an approved edit if the reviewed file changed',async()=> {
-    const t = setup([delegate(),action('write_file',{path:'label.txt',content:'new',baseHash:hash('old')}),final('Could not apply stale edit'),verdict(),final()]);
+    const t = setup([delegate(),action('write_file',{path:'label.txt',content:'new',baseHash:hash('old')}),final('Could not apply stale edit'),final()]);
     await t.runtime.submit(t.chat.id,'Change it'); await t.runtime.wait(t.chat.id);
     const approval = t.store.approvals(t.chat.id)[0];t.change();
     await t.runtime.decide(approval.id,'approve');await t.runtime.wait(t.chat.id);
     expect(t.executed).toEqual([]);expect(t.store.getApproval(approval.id).status).toBe('stale');
   });
-  it('enforces plan-only and architect permissions even if the model asks to mutate',async()=> {
+  it('enforces plan-only and worker subagent prohibitions even if the model asks to mutate',async()=> {
     const t = setup([action('write_file',{path:'x',content:'oops',baseHash:null}),delegate(),final('A plan only')],'autonomous');
     await t.runtime.submit(t.chat.id,'/plan Build this');await t.runtime.wait(t.chat.id);
     expect(t.executed).toEqual([]);expect(t.store.approvals(t.chat.id)).toEqual([]);
@@ -68,14 +67,14 @@ describe('durable architect orchestration',()=> {
     await t.runtime.submit(t.chat.id,'/btw Stop changing labels');
     deliver(delegate());await t.runtime.wait(t.chat.id);
     expect(t.executed).toEqual([]);
-    expect(t.store.events(t.chat.id).filter(event=>event.type==='delegation')).toEqual([]);
+    expect(t.store.events(t.chat.id).filter(event=>event.type==='subagent')).toEqual([]);
     expect(t.store.events(t.chat.id).filter(event=>event.type==='steering').map(event=>(event.data as {delivered:boolean}).delivered)).toEqual([false,true]);
   });
   it('recovers an uncertain action without executing it again',async()=> {
-    const t = setup([verdict(),final('Inspected remaining work'),verdict(),final()]);
+    const t = setup([final('Inspected remaining work'),final()]);
     const state: RunState = {planOnly:false,steps:1,generation:0,steering:[],frames:[
-      {id:'architect',role:'architect',messages:[],repairs:0},
-      {id:'coder',role:'coder',messages:[],repairs:0,pending:{id:'operation',stage:'executing',action:{name:'run_shell',args:{command:'a modifying command'}}}},
+      {id:'agent',role:'agent',messages:[],repairs:0},
+      {id:'coder',role:'subagent',subagentMode:'worker',messages:[],repairs:0,pending:{id:'operation',stage:'executing',action:{name:'run_shell',args:{command:'a modifying command'}}}},
     ]};
     t.store.setState(`run:${t.chat.id}`,nativeState(state)); t.store.updateChat(t.chat.id,{status:'interrupted'});
     await t.runtime.control(t.chat.id,'resume'); await t.runtime.wait(t.chat.id);
@@ -84,7 +83,7 @@ describe('durable architect orchestration',()=> {
     expect(t.store.chat(t.chat.id).status).toBe('idle');
   });
   it('can resume a persisted pending approval in a new runtime',async()=> {
-    const t = setup([delegate(),action('write_file',{path:'x',content:'new',baseHash:null}),final(),verdict(),final()]);
+    const t = setup([delegate(),action('write_file',{path:'x',content:'new',baseHash:null}),final(),final()]);
     const read = t.tools.read;
     t.tools.read = async (root,path)=>path === 'x' ? {path,content:'',hash:null} : read(root,path);
     await t.runtime.submit(t.chat.id,'Build');await t.runtime.wait(t.chat.id);await t.runtime.close();
@@ -92,25 +91,26 @@ describe('durable architect orchestration',()=> {
     await next.decide(t.store.approvals(t.chat.id)[0].id,'approve');await next.wait(t.chat.id);
     expect(t.executed).toHaveLength(1);expect(t.store.chat(t.chat.id).status).toBe('idle');
   });
-  it('bounds critic repair cycles and reports failure to the architect',async()=> {
-    const fail = ()=>action('review_result',{verdict:'changes_requested',findings:['Missing verification']});
-    const t = setup([delegate(),final(),fail(),final(),fail(),final(),fail(),final('Unresolved verification remains')]);
+  it('supports multiple on-demand reviewer subagents and returns findings to the primary agent',async()=> {
+    const reviewSubagent = ()=>action('spawn_subagent',{mode:'reviewer',task:'Audit verification'});
+    const finding = ()=>action('submit_completion',{summary:'Missing verification'});
+    const t = setup([delegate(),final(),reviewSubagent(),finding(),reviewSubagent(),finding(),final('Unresolved verification remains')]);
     await t.runtime.submit(t.chat.id,'Build');await t.runtime.wait(t.chat.id);
     expect(t.store.chat(t.chat.id).status).toBe('idle');
-    expect(t.store.events(t.chat.id).filter(event=>event.type==='review')).toHaveLength(3);
+    expect(t.store.events(t.chat.id).filter(event=>event.type==='subagent_completed')).toHaveLength(3);
     expect(t.store.messages(t.chat.id).at(-1)?.content).toBe('Unresolved verification remains');
   });
-  it('preserves the saved status when the model re-emits the plan as done',async()=> {
-    const plan = {phases:[{id:'phase',title:'Build',steps:[{id:'step',title:'Implement',status:'done' as const}]}]};
-    const t = setup([action('set_plan',plan),final('Work remains')]);
-    t.store.revisePlan(t.chat.id,plan);
+  it('updates step status when the primary agent revises the plan',async()=> {
+    const initial = {phases:[{id:'phase',title:'Build',steps:[{id:'step',title:'Implement',status:'pending' as const}]}]};
+    const updated = {phases:[{id:'phase',title:'Build',steps:[{id:'step',title:'Implement',status:'done' as const}]}]};
+    const t = setup([action('set_plan',updated),final('Work completed')]);
+    t.store.revisePlan(t.chat.id,initial);
     await t.runtime.submit(t.chat.id,'Build it');await t.runtime.wait(t.chat.id);
-    expect(t.store.plan(t.chat.id).phases[0].steps[0].status).toBe('pending');
-    expect(t.store.events(t.chat.id).filter(event=>event.type==='review')).toHaveLength(0);
+    expect(t.store.plan(t.chat.id).phases[0].steps[0].status).toBe('done');
     expect(t.store.chat(t.chat.id).status).toBe('idle');
   });
   it('notifies active agents of manual file edits and invalidates pending approvals',async()=> {
-    const t = setup([delegate(),action('write_file',{path:'label.txt',content:'new',baseHash:hash('old')}),final('Preserved manual edit'),verdict(),final()]);
+    const t = setup([delegate(),action('write_file',{path:'label.txt',content:'new',baseHash:hash('old')}),final('Preserved manual edit'),final()]);
     await t.runtime.submit(t.chat.id,'Build it');await t.runtime.wait(t.chat.id);
     const approval = t.store.approvals(t.chat.id)[0];
     t.runtime.notifyFileChange(t.chat.projectId,'label.txt','editor');

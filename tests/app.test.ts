@@ -18,7 +18,7 @@ async function make() {
   return {...result,close:async()=>{await result.app.close();store.close();}};
 }
 describe('local application API',()=> {
-  it('creates a project and chat, responds through the architect, and protects backend settings',async()=> {
+  it('creates a project and chat, responds through the agent, and protects backend settings',async()=> {
     const t = await make(); const root = await mkdtemp(path.join(tmpdir(),'harness-api-'));roots.push(root);
     try {
       const projectReply = await t.app.inject({method:'POST',url:'/api/projects',payload:{name:'Example',path:path.join(root,'new'),mode:'create'}});
@@ -28,7 +28,7 @@ describe('local application API',()=> {
       const accepted = await t.app.inject({method:'POST',url:`/api/chats/${chat.id}/messages`,payload:{content:'Hello'}});
       expect(accepted.statusCode).toBe(202);await t.runtime.wait(chat.id);
       const detail = (await t.app.inject(`/api/chats/${chat.id}`)).json();
-      expect(detail.messages.map((m:{role:string})=>m.role)).toEqual(['user','architect']);
+      expect(detail.messages.map((m:{role:string})=>m.role)).toEqual(['user','agent']);
       const settings = await t.app.inject('/api/settings');expect(settings.body).not.toContain('private-secret-value');
       expect((await t.app.inject({method:'PUT',url:`/api/projects/${project.id}/file`,payload:{path:'x',content:'x',baseHash:'old',owner:'tab'}})).statusCode).toBe(409);
     } finally {await t.close();}

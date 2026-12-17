@@ -1,4 +1,5 @@
-export type AgentRole = 'architect' | 'coder' | 'critic';
+export type AgentRole = 'agent' | 'subagent';
+export type SubagentMode = 'explore' | 'worker' | 'reviewer';
 export type ApprovalMode = 'autonomous' | 'balanced' | 'review' | 'ai';
 export type ChatStatus = 'idle' | 'running' | 'awaiting_approval' | 'paused' | 'interrupted' | 'error';
 export interface Project { id: string; name: string; path: string; createdAt: string; removalError?: string }
@@ -10,8 +11,9 @@ export interface ConnectionCheck { evidence?: 'ordinary'|'native'|'json'|'stream
 export interface ConnectionReport { catalog?:ModelCatalogEntry[]; ok: boolean; checks: ConnectionCheck[]; completedAt: string }
 export interface DirectoryListing { path: string; parentPath: string | null; entries: {name:string;path:string}[]; roots: {name:string;path:string}[]; truncated: boolean }
 export type RoleModels = Record<AgentRole, string>;
-export interface ProviderSettings { models: RoleModels; apiKeyConfigured: boolean; lockedFields: string[]; baseUrl?:string }
-export interface ProviderSettingsPatch { models?: Partial<RoleModels>; apiKey?: string; baseUrl?:string }
+export interface BudgetLedgerSummary { minuteRequests: number; minuteTokens: number; dayTokens: number; pendingRequests: number }
+export interface ProviderSettings { models: RoleModels; apiKeyConfigured: boolean; lockedFields: string[]; baseUrl?:string; limits?: PublicSettings['limits']; budgetUsage?: BudgetLedgerSummary }
+export interface ProviderSettingsPatch { models?: Partial<RoleModels>; apiKey?: string; baseUrl?:string; limits?: Partial<PublicSettings['limits']> }
 export type ChatMode = 'plan' | 'execute';
 export interface Chat { mode?: ChatMode; modeVersion?: number; id: string; projectId: string; title: string; status: ChatStatus; approvalMode: ApprovalMode; createdAt: string; updatedAt: string; models?: RoleModels }
 export interface Message { id: string; chatId: string; role: 'user' | AgentRole | 'tool' | 'system'; content: string; createdAt: string; metadata?: Record<string, unknown> }
@@ -67,7 +69,7 @@ export interface FileSnapshot { path: string; content: string; hash: string | nu
 export type FileChangeStatus = 'recording' | 'confirmed' | 'rejected' | 'unknown' | 'undoing' | 'undone';
 export interface FileChange { source?:'agent'|'checkpoint';restoreId?:string; id: string; projectId: string; chatId: string; path: string; createdAt: string; status: FileChangeStatus; before: FileSnapshot; after: FileSnapshot; destination?: {before: FileSnapshot; after: FileSnapshot} }
 export type FileChangeSummary = Omit<FileChange, 'before' | 'after' | 'destination'> & {destinationPath?: string};
-export interface ProjectChanges { git: { status: string; path: string; originalPath?: string }[]; gitError?: string; history: FileChangeSummary[]; historyTruncated: boolean }
+export interface ProjectChanges { branch?: string; git: { status: string; path: string; originalPath?: string }[]; gitError?: string; history: FileChangeSummary[]; historyTruncated: boolean }
 export interface ChangePreview { change: FileChangeSummary; diff: string; undoDiff: string; expectedHash: string | null; previewToken?: string; reason?: string }
 export interface ToolContext {
   projectRoot: string; chatId: string; agentId: string; signal?: AbortSignal; onOutput?: (output: string) => void;
@@ -88,8 +90,6 @@ export interface TestReport { id: string; runner: string; command: string; creat
 export interface ToolService {
   /** Validate the canonical registered project root for bounded, read-only planning observations. */
   planningRoot?(root: string): string;
-  /** Optional trusted lease and mutation check for an already confined advisory read. */
-  assertCoderContextPath?(root:string, relative:string):void;
   /** Trusted synchronous queue admission observation; no cleanup or dispatch. */
   assertQueueIdle?(root:string):void;
   readonly processLifecycle?: 'local-dispatch-v1';
@@ -148,7 +148,7 @@ export interface TaskContinuation {
   objective?:string;
   requirements?:string[];
   evidence:{eventId:number;tool?:string;path?:string;destination?:string;changeId?:string;
-    report?:'passed'|'failed'|'error'|'unavailable';status:'succeeded'|'failed'|'uncertain'|'unavailable'}[];
+    report?:'passed'|'failed'|'error'|'unavailable';status:'succeeded'|'failed'|'not_started'|'uncertain'|'unavailable'}[];
   partial:boolean;
 }
 export interface RecoveryView {
@@ -160,7 +160,7 @@ export interface RecoveryView {
   continuation?:TaskContinuation;
   coverage:{source:string;limit:number;truncated:boolean;unavailable:number}[];
 }
-export interface PublicSettings { executionAvailable?:boolean; limitSource?:'application-budget'; providerLimits?:'unknown'; configured: boolean; models: Record<AgentRole, string>; approvalMode: ApprovalMode; maxParallelCoders: number; platform: string; protocol: string; limits: { requestsPerMinute: number; tokensPerMinute: number; tokensPerDay: number }; contextLimits: Record<AgentRole, number> }
+export interface PublicSettings { executionAvailable?:boolean; limitSource?:'application-budget'; providerLimits?:'unknown'; configured: boolean; models: Record<AgentRole, string>; approvalMode: ApprovalMode; platform: string; protocol: string; limits: { requestsPerMinute: number; tokensPerMinute: number; tokensPerDay: number }; contextLimits: Record<AgentRole, number> }
 /** Private launcher protocol; keys and provider secrets are never included. */
 export interface BackendIdentity { protocol:'abyssus-backend-v1'; instanceId:string; pid:number; platform:string; state:'starting'|'ready'|'stopping'|'stopped'|'failed' }
 export interface BackendProofRequest { instanceId:string; nonce:string; expiresAt:number; mac:string }

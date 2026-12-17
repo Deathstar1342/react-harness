@@ -13,14 +13,14 @@ import type { Action, CompletionResult, CommandEvent, ModelProvider, ToolContext
 
 const action = (name:string,args:Record<string,unknown>={}):CompletionResult=>(nativeReply(name,args));
 const final:CompletionResult = nativeReply('submit_completion',{summary:'Done'},'Done');
-const verdict = ()=>action('review_result',{verdict:'pass',findings:[]});
+const doneReply:CompletionResult = {text:'Done',finishReason:'stop'};
 const resources: {runtime:Runtime;store:Store}[] = [];
 afterEach(async()=>{for (const item of resources.splice(0)) {await item.runtime.close();item.store.close();}});
 function setup(commands:Action[],execute:ToolService['execute']) {
   const store = new Store(':memory:');
   const project = store.createProject('Terminal','/workspace');
   const chat = store.createChat(project.id,'Commands','autonomous');
-  const responses:CompletionResult[] = [action('delegate',{objective:'Run checks',acceptanceCriteria:['Evidence']}),...commands.flatMap(command=>[action(command.name,command.args),verdict()]),final,verdict(),final];
+  const responses:CompletionResult[] = [action('spawn_subagent',{mode:'worker',task:'Run checks'}),...commands.map(command=>action(command.name,command.args)),final,doneReply];
   const provider:ModelProvider = {models:async()=>['test'],complete:async()=>{const next=responses.shift();if (!next) throw new Error('Unexpected request');return next;}};
   const tools:ToolService = {inspect:async()=>({effect:'execute',risk:'elevated',description:'Command'}),execute,read:async(_root,path)=>({path,content:'',hash:null}),list:async()=>[],save:async()=>{throw new Error('Unexpected write');},setDirty:()=>{},dispose:async()=>{}};
   const runtime = new Runtime(store,provider,tools,readConfig({}),{instructions:()=>'',});
@@ -50,7 +50,9 @@ describe('durable terminal command evidence',()=>{
     expect(history.unassociated).toEqual([]);
     expect(history.commands.map(c=>c.output)).toEqual(['first output','second output']);
     expect(new Set(history.commands.map(c=>c.commandId)).size).toBe(2);
-    expect(new Set(history.commands.map(c=>c.sessionId))).toEqual(new Set(['coder-primary']));
+    const sessions = [...new Set(history.commands.map(c=>c.sessionId))];
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).toMatch(/^subagent-/);
     expect(history.commands[1].lifecycle?.exitCode).toBe(7);
   });
   it('records a stop request as running until a real outcome arrives and ignores late output',async()=>{
@@ -86,7 +88,7 @@ describe('durable terminal command evidence',()=>{
   it('publishes restart uncertainty once before resume, preserves stage, and never reruns legacy execution',async()=>{
     let executions=0;
     const t=setup([],async()=>{executions++;return {ok:true,output:''};});
-    const state:RunState={planOnly:false,steps:0,generation:0,steering:[],frames:[{id:'old-coder',shellId:'coder-primary',role:'coder',messages:[],repairs:0,pending:{id:'old-command',stage:'executing',action:command('do not repeat')}}]};
+    const state:RunState={planOnly:false,steps:0,generation:0,steering:[],frames:[{id:'old-coder',shellId:'subagent-primary',role:'agent',messages:[],repairs:0,pending:{id:'old-command',stage:'executing',action:command('do not repeat')}}]};
     t.store.setState(`run:${t.chat.id}`,nativeState(state));t.store.updateChat(t.chat.id,{status:'paused'});
     t.store.event(t.chat.id,'tool_output',{agentId:'old-coder',output:'legacy uncorrelated'});
     t.store.recover();t.store.recover();
@@ -99,7 +101,7 @@ describe('durable terminal command evidence',()=>{
   });
   it('keeps done results across recovery and reports actual event-history omission',()=>{
     const t=setup([],async()=>({ok:true,output:''}));
-    const state:RunState={planOnly:false,steps:0,generation:0,steering:[],frames:[{id:'coder',role:'coder',messages:[],repairs:0,pending:{id:'done',stage:'done',action:command('done'),result:{ok:true,output:'',data:{exitCode:0}}}}]};
+    const state:RunState={planOnly:false,steps:0,generation:0,steering:[],frames:[{id:'coder',role:'agent',messages:[],repairs:0,pending:{id:'done',stage:'done',action:command('done'),result:{ok:true,output:'',data:{exitCode:0}}}}]};
     t.store.setState(`run:${t.chat.id}`,nativeState(state));t.store.recover();
     expect(lifecycle(t.store,t.chat.id)).toEqual([]);
     const original=t.store.detail(t.chat.id).events.length;
@@ -114,7 +116,7 @@ describe('durable terminal command evidence',()=>{
     const filename=path.join(root,'state.sqlite');let store=new Store(filename);
     try {
       const project=store.createProject('Restart',root),chat=store.createChat(project.id,'Restart','autonomous');
-      const frame={id:'coder',role:'coder' as const,messages:[],repairs:0,pending:{id:'interrupted',stage:'executing' as const,action:command('once')}};
+      const frame={id:'coder',role:'subagent' as const,messages:[],repairs:0,pending:{id:'interrupted',stage:'executing' as const,action:command('once')}};
       store.setState(`run:${chat.id}`,nativeState({planOnly:false,steps:0,generation:0,steering:[],frames:[frame]} satisfies RunState));
       store.event(chat.id,'command',commandEvent(frame,frame.pending));
       store.event(chat.id,'tool_output',{commandId:'interrupted',agentId:'coder',sessionId:'coder',output:'durable partial'});
@@ -135,7 +137,7 @@ describe('durable terminal command evidence',()=>{
 });
 
 describe('outcome normalization',()=>{
-  const frame={id:'coder',role:'coder' as const};const pending={id:'cmd',action:command('check')};
+  const frame={id:'coder',role:'subagent' as const};const pending={id:'cmd',action:command('check')};
   it.each([
     [{ok:true,output:'success prose'},'uncertain'],
     [{ok:false,output:'PTY unavailable'},'uncertain'],
@@ -154,7 +156,7 @@ describe('outcome normalization',()=>{
     try {
       const empty=await tools.execute(ctx,command('true'));
       expect(commandEvent(frame,pending,empty)).toMatchObject({status:'completed',exitCode:0,output:''});
-      const nonzero=await tools.execute(ctx,command('printf abcdefghijklmnop; false'));
+      const nonzero=await tools.execute(ctx,command('node -e "process.stdout.write(\'abcdefghijklmnop\');process.exit(1)"'));
       expect(commandEvent(frame,pending,nonzero)).toMatchObject({status:'failed',exitCode:1,truncated:true});
     } finally {await tools.dispose();await rm(root,{recursive:true,force:true});}
   });

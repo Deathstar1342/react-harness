@@ -40,11 +40,12 @@ it('runs ordinary rooted commands and refuses escaping operands or cwd in every 
 it('passes the exact command, root, and pwd to an independent reviewer and requires a strict decision',async()=>{
   const result=vi.fn<NonNullable<RuntimeHooks['complete']>>().mockResolvedValue({text:'{"decision":"reject","reason":"Outside workspace"}',finishReason:'stop',toolCalls:[]});
   const action={name:'run_shell',args:{command:'rm ../*'}};
-  expect(await reviewWorkspaceCommand(result,'fixture-critic','/project','/project/child',action,new AbortController().signal)).toBe('reject');
+  expect(await reviewWorkspaceCommand(result,'fixture-subagent','/project','/project/child',action,new AbortController().signal)).toBe('reject');
   const [,request]=result.mock.calls[0];
   expect(request.tools).toBeUndefined();
+  expect(request.messages).toHaveLength(1);
   expect(request.messages[0].content).toContain('outside workspaceRoot');
-  expect(JSON.parse(String(request.messages[1].content))).toEqual({workspaceRoot:'/project',pwd:'/project/child',action});
+  expect(JSON.parse(String(request.messages[0].content).split('Evidence to review:\n')[1])).toEqual({workspaceRoot:'/project',pwd:'/project/child',action});
   result.mockResolvedValue({text:'{"decision":"reject","decision":"approve","reason":"invalid"}',finishReason:'stop',toolCalls:[]});
   expect(await reviewWorkspaceCommand(result,'fixture-critic','/project','/project',action,new AbortController().signal)).toBe('ask');
 });

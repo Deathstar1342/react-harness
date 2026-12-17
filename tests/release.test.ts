@@ -17,9 +17,8 @@ const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const action = (name: string, args: Record<string, unknown>): CompletionResult => (nativeReply(name,args));
 const final = (message = 'Fixture finished'): CompletionResult => (nativeReply('submit_completion',{summary:message},message));
-const delegate = () => action('delegate', { objective: 'Write the label', acceptanceCriteria: ['Preserve user constraints'], paths: ['label.txt'] });
+const delegate = () => action('spawn_subagent', { mode: 'worker', task: 'Write the label', paths: ['label.txt'] });
 const write = (content: string, baseHash: string | null = null) => action('write_file', { path: 'label.txt', content, baseHash });
-const verdict = () => action('review_result', { verdict: 'pass', findings: [] });
 async function directory() {
   const root = await mkdtemp(path.join(tmpdir(), 'harness-release-'));
   cleanup.push(async () => {
@@ -73,7 +72,7 @@ describe('M6 independent release integration', () => {
   });
 
   it('treats /plan guidance on an existing run as a runtime mutation prohibition', async () => {
-    const t = await fixture([delegate(), write('obsolete proposal'), write('must not execute'), final(), verdict(), final()]);
+    const t = await fixture([delegate(), write('obsolete proposal'), write('must not execute'), final(), final()]);
     await t.submit('Implement a label');
     expect(t.store.chat(t.chat.id).status).toBe('awaiting_approval');
     // M8 requires pausing before changing policy; Settings cannot release a proposal.
@@ -88,11 +87,11 @@ describe('M6 independent release integration', () => {
   });
 
   it('notifies a sibling chat and invalidates its proposal after an agent write', async () => {
-    const t = await fixture([delegate(), write('agent update'), final(), verdict(), final()], 'autonomous');
+    const t = await fixture([delegate(), write('agent update'), final(), final()], 'autonomous');
     const sibling = t.store.createChat(t.project.id, 'Sibling', 'review');
     const proposal = actionOf(write('sibling stale proposal'));
     t.store.setState(`run:${sibling.id}`,nativeState( { planOnly: false, steps: 0, generation: 0, steering: [], frames: [
-      { id: 'sibling-coder', role: 'coder', messages: [], repairs: 0, pending: { id: 'sibling-op', stage: 'prepared', action: proposal, approvalId: 'sibling-approval' } },
+      { id: 'sibling-coder', role: 'subagent', subagentMode: 'worker', messages: [], repairs: 0, pending: { id: 'sibling-op', stage: 'prepared', action: proposal, approvalId: 'sibling-approval' } },
     ] } satisfies RunState));
     t.store.approval({ id: 'sibling-approval', chatId: sibling.id, agentId: 'sibling-coder', action: proposal, inspection: { effect: 'write', risk: 'routine', description: 'Sibling proposal' }, status: 'pending', createdAt: new Date().toISOString() });
     // Paused prevents unrelated automatic provider work; notification still must persist.
@@ -121,7 +120,7 @@ describe('M6 independent release integration', () => {
   });
 
   it('enforces denied approval and records all role requests in the shared scheduler', async () => {
-    const t = await fixture([delegate(), write('must not execute'), final('Denied edit preserved'), verdict(), final('No change applied')]);
+    const t = await fixture([delegate(), write('must not execute'), final('Denied edit preserved'), final('No change applied')]);
     await t.submit('Propose an edit');
     const approval = t.store.approvals(t.chat.id)[0];
     expect((await t.post(`/api/approvals/${approval.id}`, { decision: 'deny' })).statusCode).toBe(200);
@@ -131,7 +130,7 @@ describe('M6 independent release integration', () => {
     expect(t.store.chat(t.chat.id).status).toBe('idle');
     const ledger = t.store.getState<Reservation[]>(BUDGET_STATE_KEY, []);
     expect(ledger).toHaveLength(t.requests.length);
-    expect(new Set(ledger.map(item => item.role))).toEqual(new Set(['architect', 'coder', 'critic']));
+    expect(new Set(ledger.map(item => item.role))).toEqual(new Set(['agent', 'subagent']));
     expect(ledger.every(item => item.status === 'reported' && item.tokens === 70)).toBe(true);
   });
 });
@@ -140,7 +139,7 @@ describe('M6 independent release integration', () => {
 describe('M6 recovery and context follow-up', () => {
   it('keeps historical approved diffs out of authoritative context capacity', async () => {
     const t = await fixture([final('Small follow-up answered')]);
-    t.config.contextLimits.architect = 34000;
+    t.config.contextLimits.agent = 34000;
     t.config.maxOutputTokens = 256;
     // Legitimately completed approvals remain in audit history. Their large diffs
     // must not become noncompactable controls for every subsequent request.
@@ -168,7 +167,7 @@ describe('M6 recovery and context follow-up', () => {
     expect((await t.tools.read(t.project.path, 'label.txt')).hash).toBeNull();
     expect(t.store.events(t.chat.id).filter(event => event.type === 'tool')).toEqual([]);
     expect(t.store.getState<Reservation[]>(BUDGET_STATE_KEY, []).at(-1)?.status).toBe('uncertain');
-    t.responses.push(final('No edit made'), verdict(), final('Cancellation respected'));
+    t.responses.push(final('No edit made'), final('Cancellation respected'));
     expect((await t.post(`/api/chats/${t.chat.id}/control`, { action: 'resume' })).statusCode).toBe(200);
     await t.runtime.wait(t.chat.id);
     expect(t.store.chat(t.chat.id).status).toBe('idle');
@@ -178,8 +177,8 @@ describe('M6 recovery and context follow-up', () => {
   it('does not replay a durable executing shell after reopening the database', async () => {
     const t = await fixture([]);
     t.store.setState(`run:${t.chat.id}`,nativeState( { planOnly: false, steps: 1, generation: 0, steering: [], frames: [
-      { id: 'architect', role: 'architect', messages: [], repairs: 0 },
-      { id: 'coder', role: 'coder', messages: [], repairs: 0, pending: { id: 'uncertain-operation', stage: 'executing', action: actionOf(action('run_shell', { command: 'synthetic command which must never be sent to the shell' })) } },
+      { id: 'agent', role: 'agent', messages: [], repairs: 0 },
+      { id: 'coder', role: 'subagent', subagentMode: 'worker', messages: [], repairs: 0, pending: { id: 'uncertain-operation', stage: 'executing', action: actionOf(action('run_shell', { command: 'synthetic command which must never be sent to the shell' })) } },
     ] } satisfies RunState));
     t.store.updateChat(t.chat.id, { status: 'running' });
     await t.app.close();
@@ -187,7 +186,7 @@ describe('M6 recovery and context follow-up', () => {
     // first Runtime cache, just as process restart does. No shell is invoked.
     const reopened = new Store(path.join(t.config.dataDir, 'state.sqlite'));
     const tools = new WorkspaceTools();
-    const responses = [verdict(), final('Inspected uncertain outcome'), verdict(), final('No command replayed')];
+    const responses = [final('Inspected uncertain outcome'), final('No command replayed')];
     const provider: ModelProvider = { models: async () => [], complete: async () => {
       const response = responses.shift();
       if (!response) throw new Error('Unexpected recovery request');

@@ -13,8 +13,24 @@ const validPath = (value: string) => {
 /** Human-facing directory selection. Model file tools remain project-confined. */
 export class WorkspaceLocations {
   constructor(private store: Store, private defaultRoot: string, private validateProject?:(root:string)=>unknown) {}
+  private effectiveDefaultRoot(): string {
+    if (!this.validateProject) return this.defaultRoot;
+    try {
+      this.validateProject(path.join(this.defaultRoot, '__workspace_probe__'));
+      return this.defaultRoot;
+    } catch {
+      const fallback = path.join(homedir(), 'React Harness Projects');
+      try {
+        this.validateProject(path.join(fallback, '__workspace_probe__'));
+        return fallback;
+      } catch {
+        return this.defaultRoot;
+      }
+    }
+  }
   settings(): WorkspaceSettings {
-    return {workspaceRoot:this.store.getState<string>(stateKey,this.defaultRoot),defaultWorkspaceRoot:this.defaultRoot};
+    const fallbackDefault = this.effectiveDefaultRoot();
+    return {workspaceRoot:this.store.getState<string>(stateKey,fallbackDefault),defaultWorkspaceRoot:fallbackDefault};
   }
   async update(input: string): Promise<WorkspaceSettings> {
     let root = validPath(input);
@@ -24,6 +40,7 @@ export class WorkspaceLocations {
       root = await realpath(root);
       if (root === path.parse(root).root) throw new Error('Choose a workspace folder, not an entire drive or filesystem');
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    this.validateProject?.(path.join(root, '__workspace_probe__'));
     this.store.setState(stateKey,root);
     return this.settings();
   }

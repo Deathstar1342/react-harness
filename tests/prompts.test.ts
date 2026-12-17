@@ -13,26 +13,26 @@ async function file(content: string|Buffer) {const root=await mkdtemp(path.join(
 describe('local role prompt configuration',()=>{
   it('loads configured role guidance without exposing files or text in browser settings',async()=>{
     const filename = await file('Use concise explanations. Preserve the UI labels.');
-    const config = readConfig({ARCHITECT_PROMPT_FILE:filename});
+    const config = readConfig({AGENT_PROMPT_FILE:filename});
     const prompts = await loadPromptExtensions(config);
-    expect(prompts).toEqual({architect:'Use concise explanations. Preserve the UI labels.'});
+    expect(prompts).toEqual({agent:'Use concise explanations. Preserve the UI labels.'});
     expect(JSON.stringify(publicSettings(config))).not.toContain(filename);
     expect(JSON.stringify(publicSettings(config))).not.toContain('Preserve the UI');
     const store = new Store(':memory:');
     try {
       const hooks = createManagedHooks({models:async()=>[],complete:async()=>{throw new Error('not called');}},store,config,{promptExtensions:prompts});
-      expect(hooks.instructions('architect')).toContain('Preserve the UI labels.');
-      expect(hooks.instructions('coder')).not.toContain('Preserve the UI labels.');
+      expect(hooks.instructions('agent')).toContain('Preserve the UI labels.');
+      expect(hooks.instructions('subagent')).not.toContain('Preserve the UI labels.');
     } finally {store.close();}
   });
   it.each(['', 'x'.repeat(32001), Buffer.from([0xff,0xff]), 'text\0binary', 'private-key'])('rejects invalid or credential-containing guidance',async content=>{
     const filename=await file(content);
-    const config=readConfig({ARCHITECT_PROMPT_FILE:filename,STARK_API_KEY:'private-key'});
+    const config=readConfig({AGENT_PROMPT_FILE:filename,STARK_API_KEY:'private-key'});
     await expect(loadPromptExtensions(config)).rejects.toThrow('prompt file must be');
   });
   it('preserves defaults without configured files and fails clearly for missing files',async()=>{
     expect(await loadPromptExtensions(readConfig({}))).toEqual({});
     const filename=await file('ok');await rm(filename);
-    await expect(loadPromptExtensions(readConfig({CRITIC_PROMPT_FILE:filename}))).rejects.toThrow('critic prompt file');
+    await expect(loadPromptExtensions(readConfig({SUBAGENT_PROMPT_FILE:filename}))).rejects.toThrow('subagent prompt file');
   });
 });

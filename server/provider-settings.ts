@@ -8,11 +8,31 @@ import { readConfig, normalizeProviderEndpoint, type Config } from './config.js'
 import type { ProviderSettings as PublicProviderSettings, ProviderSettingsPatch } from '../shared/types.js';
 import type { Store } from './store.js';
 import { installationRoot } from './locations.js';
+import { resetBudgetLedger, summarizeBudgetLedger } from './scheduler.js';
 
-const fields = { architect: 'ARCHITECT_MODEL', coder: 'CODER_MODEL', critic: 'CRITIC_MODEL', apiKey: 'STARK_API_KEY',baseUrl:'STARK_BASE_URL' } as const;
+const fields = {
+  agent: 'AGENT_MODEL',
+  subagent: 'SUBAGENT_MODEL',
+  apiKey: 'STARK_API_KEY',
+  baseUrl: 'STARK_BASE_URL',
+  requestsPerMinute: 'REQUESTS_PER_MINUTE',
+  tokensPerMinute: 'TOKENS_PER_MINUTE',
+  tokensPerDay: 'TOKENS_PER_DAY',
+} as const;
+const legacyEnvKeys: Partial<Record<keyof typeof fields, string>> = { agent: 'ARCHITECT_MODEL', subagent: 'CODER_MODEL' };
 const value = z.string().max(1024).regex(/^[^\x00-\x1f\x7f\u2028\u2029]*$/, 'Use a single line without control characters');
 const model = value.min(1).refine(s => s === s.trim(), 'Remove surrounding whitespace');
-const patchSchema = z.object({ models: z.object({architect:model.optional(),coder:model.optional(),critic:model.optional()}).strict().optional(), apiKey:value.refine(s=>s==='' || !!s.trim(), 'Use a nonblank key or an empty string to clear it').optional(),baseUrl:z.string().max(2048).optional() }).strict();
+const positiveLimit = z.number().int().safe().min(1).max(1_000_000_000_000);
+const patchSchema = z.object({
+  models: z.object({agent:model.optional(),subagent:model.optional()}).strict().optional(),
+  apiKey: value.refine(s=>s==='' || !!s.trim(), 'Use a nonblank key or an empty string to clear it').optional(),
+  baseUrl: z.string().max(2048).optional(),
+  limits: z.object({
+    requestsPerMinute: positiveLimit.optional(),
+    tokensPerMinute: positiveLimit.optional(),
+    tokensPerDay: positiveLimit.optional(),
+  }).strict().optional(),
+}).strict();
 const fail = (message: string) => Object.assign(new Error(message), {statusCode:409});
 const same = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 
@@ -53,14 +73,28 @@ export class ProviderSettingsFile {
   }
   config(): Config { return readConfig(this.values(),this.parent); }
   values(): NodeJS.ProcessEnv { return {...parse(this.snapshot.text), ...this.overrides}; }
-  lockedFields(): string[] { return Object.entries(fields).filter(([,key]) => this.overrides[key] !== undefined).map(([key]) => key); }
+  lockedFields(): string[] {
+    return (Object.keys(fields) as (keyof typeof fields)[]).filter(name => {
+      const primary = fields[name];
+      const legacy = legacyEnvKeys[name];
+      return this.overrides[primary] !== undefined || (legacy !== undefined && this.overrides[legacy] !== undefined);
+    });
+  }
   write(patch: ProviderSettingsPatch) {
 
     if (this.requiresRestart) throw fail('Backend .env changed after saving; restart to load it before saving again');
     const updates: Record<string,string> = {};
-    for (const [role,id] of Object.entries(patch.models ?? {})) updates[fields[role as keyof typeof fields]] = id;
+    for (const [role,id] of Object.entries(patch.models ?? {})) {
+      const fieldName = role as keyof typeof fields;
+      const legacy = legacyEnvKeys[fieldName];
+      if (legacy && this.overrides[legacy] !== undefined) throw fail(`${legacy} is set by the process environment; remove that override and restart before saving this field`);
+      updates[fields[fieldName]] = id;
+    }
     if (patch.apiKey !== undefined) updates.STARK_API_KEY = patch.apiKey;
     if (patch.baseUrl !== undefined) updates.STARK_BASE_URL = patch.baseUrl;
+    if (patch.limits?.requestsPerMinute !== undefined) updates.REQUESTS_PER_MINUTE = String(patch.limits.requestsPerMinute);
+    if (patch.limits?.tokensPerMinute !== undefined) updates.TOKENS_PER_MINUTE = String(patch.limits.tokensPerMinute);
+    if (patch.limits?.tokensPerDay !== undefined) updates.TOKENS_PER_DAY = String(patch.limits.tokensPerDay);
     for (const key of Object.keys(updates)) if (this.overrides[key] !== undefined) throw fail(`${key} is set by the process environment; remove that override and restart before saving this field`);
     const current = this.read();
     if (current.text !== this.snapshot.text || Boolean(current.stat) !== Boolean(this.snapshot.stat) || current.stat && this.snapshot.stat && !same(current.stat,this.snapshot.stat)) throw fail('Backend .env changed outside Settings; restart to load it before saving');
@@ -118,7 +152,18 @@ export class ProviderSettingsFile {
 export class ProviderSettings {
   constructor(private config: Config, private store: Store, private file?: ProviderSettingsFile) {}
   get(): PublicProviderSettings {
-    return {models:{...this.config.models},baseUrl:this.config.baseUrl,apiKeyConfigured:!!this.config.apiKey,lockedFields:this.file?.lockedFields() ?? ['architect','coder','critic','apiKey','baseUrl']};
+    return {
+      models: {...this.config.models},
+      baseUrl: this.config.baseUrl,
+      apiKeyConfigured: !!this.config.apiKey,
+      lockedFields: this.file?.lockedFields() ?? ['agent','subagent','apiKey','baseUrl','requestsPerMinute','tokensPerMinute','tokensPerDay'],
+      limits: {...this.config.limits},
+      budgetUsage: summarizeBudgetLedger(this.store),
+    };
+  }
+  resetBudget(): PublicProviderSettings {
+    resetBudgetLedger(this.store);
+    return this.get();
   }
   update(input: unknown): PublicProviderSettings {
     const patch = patchSchema.parse(input);
@@ -135,6 +180,9 @@ export class ProviderSettings {
     this.config.models = models;
     if (patch.apiKey !== undefined) this.config.apiKey = patch.apiKey;
     if (patch.baseUrl !== undefined) this.config.baseUrl = patch.baseUrl;
+    if (patch.limits?.requestsPerMinute !== undefined) this.config.limits.requestsPerMinute = patch.limits.requestsPerMinute;
+    if (patch.limits?.tokensPerMinute !== undefined) this.config.limits.tokensPerMinute = patch.limits.tokensPerMinute;
+    if (patch.limits?.tokensPerDay !== undefined) this.config.limits.tokensPerDay = patch.limits.tokensPerDay;
     this.store.setModelDefaults(models);
     try { this.file.refreshIdentity(); }
     catch { throw fail('Settings saved and active, but the file changed immediately afterward; restart after checking backend .env'); }

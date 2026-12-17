@@ -13,7 +13,9 @@ import { parseNativeJSON } from './native-json.js';
 import { ProviderError } from './provider.js';
 import { BudgetError } from './scheduler.js';
 
-const roles: AgentRole[] = ['architect', 'coder', 'critic'];
+function configuredRoles(models: Record<AgentRole, string>): AgentRole[] {
+  return models.subagent && models.subagent !== models.agent ? ['agent', 'subagent'] : ['agent'];
+}
 
 export const CONNECTION_TIMEOUT_MS = 180_000;
 
@@ -193,7 +195,7 @@ export class ConnectionDiagnostics {
     }
 
     const probes = this.textJSON ? ['ordinary','json','streaming'] as const : ['ordinary','native','streaming'] as const;
-    for (const role of roles) {
+    for (const role of configuredRoles(modelsByRole)) {
       for (const evidence of probes) {
         if (signal.aborted || !this.config.baseUrl || !this.config.apiKey) {
           checks.push({target:role,evidence,model:modelsByRole[role],status:'skipped',message:'Probe not sent because configuration is missing or the check stopped.'});

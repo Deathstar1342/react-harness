@@ -14,11 +14,33 @@ import {recoverProcessJobs} from './process-jobs.js';
 import { addGoalUncertainty, goalOf, goalStatus, protectPlan, saveGoal } from './goals.js';
 import type { RunState } from './runtime.js';
 import {recordContinuationControl} from './task-continuation.js';
-import { assertTaskBudget, publicPlan, taskDefinition, type StoredPlan, type StoredPlanStep } from './plan-tasks.js';
-import {installPlanEvidenceReader} from './plan-evidence.js';
+import { assertTaskBudget, installPlanEvidenceReader, publicPlan, taskDefinition, type StoredPlan, type StoredPlanStep } from './plan-tasks.js';
 import type { Approval, ApprovalMode, Chat, ChatDetail, Message, Project, RunEvent, TestReport, FileChange, FileChangeStatus, FileChangeSummary, RoleModels, PlanStepRef, PlanEvidence, PlanStep } from '../shared/types.js';
 
 const now = () => new Date().toISOString();
+function normalizeRoleModels(raw: unknown, fallback?: RoleModels): RoleModels | undefined {
+  if (!raw || typeof raw !== 'object') return fallback ? { ...fallback } : undefined;
+  const record = raw as Record<string, unknown>;
+  if (typeof record.agent === 'string') {
+    return {
+      agent: record.agent,
+      subagent: typeof record.subagent === 'string' && record.subagent ? record.subagent : record.agent,
+    };
+  }
+  if (typeof record.architect === 'string') {
+    return {
+      agent: record.architect,
+      subagent: typeof record.coder === 'string' && record.coder ? record.coder : record.architect,
+    };
+  }
+  return fallback ? { ...fallback } : undefined;
+}
+function normalizeMessage(raw: Message): Message {
+  const role = raw.role as string;
+  if (role === 'architect') return { ...raw, role: 'agent' };
+  if (role === 'coder' || role === 'critic') return { ...raw, role: 'subagent' };
+  return raw;
+}
 export function unchangedPlanStructure(previous: StoredPlan, proposed: StoredPlan): boolean {
   const structure = (plan: StoredPlan) => JSON.stringify(plan.phases.map(phase => ({
     id: phase.id, title: phase.title, steps: phase.steps.map(step => ({id: step.id, title: step.title, task: taskDefinition(step.task)})),
@@ -33,8 +55,12 @@ export class Store {
   private modelDefaults?: RoleModels;
   initializeModels(models: RoleModels) {
     this.transaction(() => {
-      for (const chat of this.chats()) if (!chat.models) {
-        this.db.prepare('UPDATE chats SET data=? WHERE id=?').run(JSON.stringify({...chat, models: {...models}}), chat.id);
+      for (const row of this.db.prepare('SELECT id, data FROM chats').all()) {
+        const parsed = JSON.parse(String(row.data)) as Record<string, unknown>;
+        const normalized = normalizeRoleModels(parsed.models, models);
+        if (JSON.stringify(parsed.models) !== JSON.stringify(normalized)) {
+          this.db.prepare('UPDATE chats SET data=? WHERE id=?').run(JSON.stringify({ ...parsed, models: normalized }), String(row.id));
+        }
       }
     });
     this.modelDefaults = {...models};
@@ -180,7 +206,11 @@ export class Store {
     });
   }
   chats(projectId?: string): Chat[] {
-    return (projectId ? this.db.prepare('SELECT data FROM chats WHERE project_id=?').all(projectId) : this.db.prepare('SELECT data FROM chats').all()).map(row => JSON.parse(String(row.data))).sort((a: Chat,b: Chat) => b.updatedAt.localeCompare(a.updatedAt));
+    return (projectId ? this.db.prepare('SELECT data FROM chats WHERE project_id=?').all(projectId) : this.db.prepare('SELECT data FROM chats').all()).map(row => {
+      const parsed = JSON.parse(String(row.data)) as Chat;
+      const models = normalizeRoleModels(parsed.models);
+      return models ? { ...parsed, models } : parsed;
+    }).sort((a: Chat,b: Chat) => b.updatedAt.localeCompare(a.updatedAt));
   }
   assertCheckpointSafe(projectId:string) {
     if(checkpointMetadata(this).journals.some(j=>j.journal.projectId===projectId&&j.journal.status!=='done'))throw Object.assign(new Error('A checkpoint restore is uncertain. Retained file effects cannot be replayed or waived; inspect checkpoint history.'),{statusCode:409});
@@ -206,7 +236,9 @@ export class Store {
   chat(id: string): Chat {
     const row = this.db.prepare('SELECT data FROM chats WHERE id=?').get(id);
     if (!row) throw Object.assign(new Error('Chat not found'), { statusCode: 404 });
-    return JSON.parse(String(row.data));
+    const parsed = JSON.parse(String(row.data)) as Chat;
+    const models = normalizeRoleModels(parsed.models);
+    return models ? { ...parsed, models } : parsed;
   }
   createChat(projectId: string, title: string, approvalMode: ApprovalMode): Chat {
     this.project(projectId);
@@ -214,13 +246,13 @@ export class Store {
     this.db.prepare('INSERT INTO chats VALUES (?,?,?)').run(chat.id, projectId, JSON.stringify(chat));
     return chat;
   }
-  updateChat(id: string, patch: Partial<Pick<Chat,'title'|'approvalMode'|'status'|'mode'|'modeVersion'>>): Chat {
+  updateChat(id: string, patch: Partial<Pick<Chat,'title'|'approvalMode'|'status'|'mode'|'modeVersion'|'models'>>): Chat {
     const chat = { ...this.chat(id), ...patch, updatedAt: now() };
     this.db.prepare('UPDATE chats SET data=? WHERE id=?').run(JSON.stringify(chat), id);
     this.event(id, 'status', chat);
     return chat;
   }
-  messages(chatId: string): Message[] { return this.db.prepare('SELECT data FROM messages WHERE chat_id=? ORDER BY seq').all(chatId).map(row => JSON.parse(String(row.data))); }
+  messages(chatId: string): Message[] { return this.db.prepare('SELECT data FROM messages WHERE chat_id=? ORDER BY seq').all(chatId).map(row => normalizeMessage(JSON.parse(String(row.data)))); }
   message(chatId: string, role: Message['role'], content: string, metadata?: Record<string,unknown>): Message {
     const item: Message = { id: randomUUID(), chatId, role, content, createdAt: now(), ...(metadata ? { metadata } : {}) };
     this.db.prepare('INSERT INTO messages(id,chat_id,data) VALUES (?,?,?)').run(item.id, chatId, JSON.stringify(item));
@@ -281,11 +313,48 @@ export class Store {
   revisePlan(chatId: string, proposed: StoredPlan): StoredPlan {
     if (!this.transactionEvents) return this.transaction(() => this.revisePlan(chatId, proposed));
     const previous = this.plan(chatId);
-    if (unchangedPlanStructure(previous, proposed)) return previous;
+    const inPlanMode = this.chat(chatId).mode === 'plan';
+    if (unchangedPlanStructure(previous, proposed)) {
+      if (!inPlanMode) {
+        let statusChanged = false;
+        let newlyDone = false;
+        const next: StoredPlan = {
+          ...previous,
+          phases: previous.phases.map((phase, pIdx) => ({
+            ...phase,
+            steps: phase.steps.map((step, sIdx) => {
+              const nextStatus = proposed.phases[pIdx]?.steps[sIdx]?.status ?? step.status;
+              if (nextStatus !== step.status) {
+                statusChanged = true;
+                if (nextStatus === 'done') newlyDone = true;
+              }
+              return { ...step, status: nextStatus };
+            }),
+          })),
+        };
+        if (statusChanged) {
+          this.setPlan(chatId, next);
+          if (newlyDone) {
+            const goal = goalOf(this, chatId);
+            if (goal && goal.status !== 'completed') {
+              goal.budget.unchangedTurns = 0;
+              saveGoal(this, chatId, goal);
+            }
+          }
+          return next;
+        }
+      }
+      return previous;
+    }
     assertTaskBudget(proposed);
+    const priorSteps = new Map(previous.phases.flatMap(phase => phase.steps.map(step => [`${phase.id}:${step.id}`, step] as const)));
     const plan: StoredPlan = {id: previous.id ?? randomUUID(), version: (previous.version ?? 0) + 1,
       phases: proposed.phases.map(phase => ({id: phase.id, title: phase.title,
-        steps: phase.steps.map(step => ({id: step.id, title: step.title, status: step.status === 'blocked' ? 'blocked' : 'pending', ...(step.task ? {task:step.task} : {})}))}))};
+        steps: phase.steps.map(step => {
+          const prior = priorSteps.get(`${phase.id}:${step.id}`);
+          const status = inPlanMode ? 'pending' : (step.status ?? (prior?.title === step.title ? prior.status : 'pending'));
+          return {id: step.id, title: step.title, status, ...(step.task ? {task:step.task} : {})};
+        })}))};
     this.setPlan(chatId, plan);
     protectPlan(this,chatId,plan);
     return plan;

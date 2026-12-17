@@ -3,7 +3,7 @@ import { createApp } from '../server/app.js';
 import { readConfig } from '../server/config.js';
 import { roleInstructions } from '../server/prompts.js';
 import { goalOf, type InstallRecoveryReceipt } from '../server/goals.js';
-import { orchestrationFixture, call, complete, pass, stateOf } from './orchestration-fixture.js';
+import { orchestrationFixture, call, complete } from './orchestration-fixture.js';
 import { fakeHelper } from './install-fixture.js';
 
 const cleanups:(()=>Promise<void>)[]=[];
@@ -25,7 +25,7 @@ it('resolves only the original install gate through explicit authenticated recov
   const t=await fixture();expect(goal(t).status).toBe('blocked');const originalIds=goal(t).uncertainEventIds;
   await t.installs.recover(t.install.id,false);
   expect(goal(t).status).toBe('blocked');expect(goal(t).resolvedUncertainties??[]).toHaveLength(0);
-  t.replies.push(input=>{const g=stateOf(input).goal;return t.delegate(1,{goal:{goalId:g.id,goalRevision:g.revision,criterionIds:g.criteria.map((c:{id:string})=>c.id)}});},call('read_file',{path:'result.txt'}),complete(),call('read_file',{path:'result.txt'}),pass(),input=>{const {goal:g,plan,modeVersion}=stateOf(input);return call('request_goal_completion',{goalId:g.id,goalRevision:g.revision,planId:plan.id,planVersion:plan.version,modeVersion,reviewEventIds:g.reviews.map((r:{eventId:number})=>r.eventId)});});
+  t.replies.push(t.delegate(1),call('read_file',{path:'result.txt'}),complete(),complete());
   await t.runtime.control(t.chat.id,'resume');await t.runtime.wait(t.chat.id);
   expect(goal(t).status).toBe('completed');expect(goal(t).uncertainEventIds).toEqual(originalIds);expect(goal(t).resolvedUncertainties).toHaveLength(1);expect(t.helper.execute).toHaveBeenCalledTimes(1);
 });

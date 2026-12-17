@@ -8,7 +8,7 @@ const entryIds = (messages: Message[], events: RunEvent[], debug = false) => con
 
 describe('historical error placement and exact identity', () => {
   it('keeps identical failures on their own turns and deduplicates replayed events', () => {
-    const messages = [message('turn-1', 'user'), message('turn-2', 'user'), message('reply-2', 'architect')];
+    const messages = [message('turn-1', 'user'), message('turn-2', 'user'), message('reply-2', 'agent')];
     const events = [event(1, messages[0], 'message'), event(2, { message: 'Identical failure' }), event(3, messages[1], 'message'), event(4, { message: 'Identical failure' }), event(5, messages[2], 'message')];
     for (const debug of [false, true]) {
       expect(entryIds(messages, events, debug)).toEqual(['turn-1', 2, 'turn-2', 4, 'reply-2']);
@@ -23,7 +23,7 @@ describe('historical error placement and exact identity', () => {
     expect(conversationErrors(events, [{ ...messages[0], chatId: 'other' }]).map(failure => failure.id)).toEqual([1, 2, 3]);
   });
   it('retains missing-message and hidden-message errors when history is incomplete', () => {
-    const messages = [message('older', 'user', '2026-10-12T00:00:00Z'), message('internal', 'coder'), message('new-turn', 'user', '2026-10-13T00:01:00Z')];
+    const messages = [message('older', 'user', '2026-10-12T00:00:00Z'), message('internal', 'subagent'), message('new-turn', 'user', '2026-10-13T00:01:00Z')];
     const events = [event(70, { message: 'Identical failure', messageId: 'missing' }), event(71, messages[1], 'message'), event(72, { message: 'Identical failure', messageId: 'internal' })];
     expect(entryIds(messages, events)).toEqual(['older', 70, 72, 'new-turn']);
     expect(entryIds(messages, events, true)).toEqual(['older', 70, 'internal', 'new-turn']);

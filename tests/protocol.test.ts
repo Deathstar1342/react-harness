@@ -9,9 +9,10 @@ const cases: [string, Record<string, unknown>][] = [
   ['run_shell', { command: 'pwd', timeoutMs: 1 }], ['execute_python', { code: 'print(1)', timeoutMs: 600_000 }],
   ['git_status', {}], ['git_diff', { path: 'src/a.ts' }], ['run_tests', { command: 'pytest', reportPath: 'report.xml' }],
   ['set_plan', { phases: [{ id: 'phase', title: 'Implementation', steps: [{ id: 'step', title: 'Check', status: 'in_progress' }] }] }],
-  ['delegate', { objective: 'Check implementation', acceptanceCriteria: ['Tests pass'], paths: ['src'] }],
-  ['review', { focus: 'Evidence' }], ['ask_user', { question: 'Which option?' }],
-  ['review_result', { verdict: 'pass', findings: [] }], ['review_result', { verdict: 'changes_requested', findings: ['Missing verification'] }],
+  ['spawn_subagent', { task: 'Check implementation', mode: 'worker', paths: ['src'] }],
+  ['spawn_subagent', { task: 'Audit implementation', mode: 'reviewer' }],
+  ['ask_user', { question: 'Which option?' }],
+  ['submit_completion', { summary: 'Verified changes pass tests' }],
 ];
 
 
@@ -28,10 +29,9 @@ describe('single native tool registry',()=>{
     action('run_shell', { command: 'x', timeoutMs: 600_001 }),
     action('run_shell', { command: 'x', timeoutMs: 1.5 }),
     action('read_file', { path: 'a\0b' }), action('read_file', { path: '' }),
-    action('delegate', { objective: 'task', acceptanceCriteria: [] }),
-    action('review_result', { verdict: 'approved', findings: [] }),
-    action('review_result', { verdict: 'pass', findings: 'all good' }),
-    action('review_result', { verdict: 'pass', findings: [], approved: true }),
+    action('spawn_subagent', { task: ' ', mode: 'worker' }),
+    action('spawn_subagent', { task: 'check', mode: 'invalid' }),
+    action('submit_completion', { summary: '' }),
     action('set_plan', { phases: [{ id: 'p', title: 'p', steps: [{ id: 's', title: 's', status: 'passed' }] }] }),
     action('set_plan', { phases: [{ id: 'p', title: 'p', steps: [], extra: true }] }),
     action('set_plan', { phases: [{ id: 'p', title: 'p', steps: [] }, { id: 'p', title: 'other', steps: [] }] }),
@@ -45,17 +45,19 @@ describe('single native tool registry',()=>{
    for(const raw of ['{"path":"a","path":"b"}','{"path":"a","pa\\u0074h":"b"}','{"nested":{"a":1,"a":2}}'])expect(()=>parseNativeJSON(raw)).toThrow();
  });
  it('publishes role and mode restrictions and enforces them independently',()=>{
-   expect(publishedTools('critic').map(t=>t.function.name)).not.toContain('recommend_packages');
-   expect(publishedTools('coder','plan').map(t=>t.function.name)).not.toContain('write_file');
+   expect(publishedTools('subagent', 'execute', 'reviewer').map(t=>t.function.name)).not.toContain('recommend_packages');
+   expect(publishedTools('agent','plan').map(t=>t.function.name)).not.toContain('write_file');
+   expect(publishedTools('subagent','plan').map(t=>t.function.name)).not.toContain('write_file');
    expect(publishedTools('install_reviewer').map(t=>t.function.name)).toEqual(['install_decision']);
-   expect(()=>validateAction({name:'run_shell',args:{command:'pwd'}},'critic','execute')).toThrow();
-   expect(()=>validateAction({name:'delegate',args:{objective:'x',acceptanceCriteria:['x']}},'architect','plan')).toThrow();
+   expect(()=>validateAction({name:'run_shell',args:{command:'pwd'}},'subagent','execute','reviewer')).toThrow();
+   expect(()=>validateAction({name:'spawn_subagent',args:{task:'x',mode:'worker'}},'agent','plan')).toThrow();
+   expect(()=>validateAction({name:'spawn_subagent',args:{task:'x',mode:'explore'}},'subagent','execute')).toThrow();
    for(const d of toolRegistry.values()){expect(d.handler).toBeTypeOf('function');expect(d.inspect).toBeTypeOf('function');expect(d.result.safeParse({ok:true,output:'evidence'}).success).toBe(true);}
  });
  it('keeps instructions native, truthful and bounded',()=>{
-   for(const role of ['architect','coder','critic'] as const){expect(roleInstructions(role)).toContain('native tools');expect(roleInstructions(role)).not.toContain('JSON recommendation');}
-   expect(roleInstructions('coder','Preserve manual work')).toContain('Preserve manual work');
-   expect(()=>roleInstructions('coder','x'.repeat(32001))).toThrow();
+   for(const role of ['agent','subagent'] as const){expect(roleInstructions(role)).toContain('native tools');expect(roleInstructions(role)).not.toContain('JSON recommendation');}
+   expect(roleInstructions('subagent','Preserve manual work')).toContain('Preserve manual work');
+   expect(()=>roleInstructions('subagent','x'.repeat(32001))).toThrow();
  });
  it('enforces output bytes and finite bounded serializable result data',()=>{
    const cyclic:any={};cyclic.self=cyclic;

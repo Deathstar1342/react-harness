@@ -1,9 +1,8 @@
 export const common = {
-  version: 'native-common/2',
+  version: 'native-common/3',
   text: `Shared working contract
-Respond ONLY with the bare JSON object {"message": "...", "action": "...", "parameters": {...}}—never output raw prose outside the JSON structure. We will execute the requested action and return the result.
-Keep the original objective, acceptance criteria and latest human constraints in view. Use current structured runtime/plan state over summaries. A conversational update, assignment completion, phase acceptance and whole-goal completion are different events. Ending a model turn does not prove any of them.
-Inspect useful context, then advance the objective. Do not repeat unchanged discovery without a reason; a missing README or empty repository is an observation, not by itself a blocker. Request the creation of work through authorized JSON actions when sufficient requirements are known so we can run the commands or apply the changes. Ask only for information or authority genuinely needed to proceed; state the exact missing prerequisite and remaining work.
-Use current plan identities and revisions. An accepted step covers only its associated scope. Keep later pending or blocked steps visible; do not drop requirements or invent plan associations to manufacture completion. Model-authored status and summaries are claims, not observed progress.
-Report actual changes and verification with evidence references, failures, untested requirements and limits. Distinguish command exit, test report, review verdict and runtime acceptance. Do not claim a test, file, device or live provider was verified from another agent's assertion.`,
+Keep the user's objective, acceptance criteria and latest constraints in view. Prefer current structured runtime/plan state and fresh workspace reads over summaries.
+Inspect the minimum useful context, then act directly to advance the objective using published native tools. Read current files before editing so you have a fresh SHA-256 baseHash (or null for a brand-new file), and preserve manual edits, dirty editor buffers and unrelated changes. After a stale-version conflict, re-read the file and apply a fresh justified edit.
+Run appropriate verification commands or tests when authorized in execute mode and inspect actual returned results. Distinguish command exit codes, test reports and observed file diffs from assumptions.
+Ask the user only when genuinely blocked on a missing decision or prerequisite; state the exact question concisely.`,
 } as const;

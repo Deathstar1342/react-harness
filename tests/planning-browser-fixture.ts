@@ -16,13 +16,12 @@ const directory=path.join(config.workspaceRoot,'fixture');await mkdir(directory,
 const project=store.createProject('M15 disposable fixture',directory),chat=store.createChat(project.id,'Plan bridge fixture','review');
 store.updateChat(chat.id,{mode:'plan',modeVersion:1});store.message(chat.id,'user','/plan Inspect the fixture file and verify its contents.');
 const plan=store.revisePlan(chat.id,{phases:[{id:'inspect',title:'Inspect fixture',steps:[{id:'file',title:'Read hello.txt and independently review the result',status:'pending'}]}]});
-for(let i=0;i<24;i++) store.message(chat.id,'architect',`Synthetic prior planning note ${i+1}. Header Plan must remain reachable at the end of a long transcript.`);
+for(let i=0;i<24;i++) store.message(chat.id,'agent',`Synthetic prior planning note ${i+1}. Header Plan must remain reachable at the end of a long transcript.`);
 const replies=[
- nativeReply('delegate',{objective:'Inspect hello.txt',acceptanceCriteria:['Read fixture text and report it honestly'],paths:['hello.txt'],planStep:{planId:plan.id,planVersion:plan.version,phaseId:'inspect',stepId:'file'}}),
+ nativeReply('spawn_subagent',{mode:'worker',task:'Inspect hello.txt',paths:['hello.txt'],planStep:{planId:plan.id,planVersion:plan.version,phaseId:'inspect',stepId:'file'}}),
  nativeReply('read_file',{path:'hello.txt'}),
  nativeReply('submit_completion',{summary:'Observed fixture contents.'}),
- nativeReply('review_result',{verdict:'pass',findings:['Fixture read was recorded. No edit or live provider validation is claimed.']}),
- nativeReply('submit_completion',{summary:'Fixture inspection reviewed.'})
+ nativeReply('submit_completion',{summary:'Fixture inspection completed.'})
 ];
 const {app}=await createApp({config,store,tools:new WorkspaceTools(),provider:{models:async()=>['synthetic-fixture'],complete:async()=>replies.shift()??nativeReply('submit_completion',{summary:'Synthetic planning response only.'})},hooks:{instructions:roleInstructions}});
 await app.listen({host:'127.0.0.1',port:config.port});console.log(JSON.stringify({url:'http://127.0.0.1:3185',fixtureRoot:root,chatId:chat.id}));

@@ -15,10 +15,10 @@ async function fixture(command:string,timeoutMs=10000,beforeStart?:(tools:Worksp
   const store=new Store(path.join(root,'state.sqlite')),tools=new WorkspaceTools();
   const project=store.createProject('Real Linux process',projectRoot),chat=store.createChat(project.id,'Process','autonomous');store.initializePlanning();
   const action={name:'start_process',args:{command,timeoutMs}},call=nativeReply(action.name,action.args).toolCalls![0];
-  const state:RunState={frames:[{id:'architect',role:'architect',messages:[],repairs:0},{id:'coder',role:'coder',messages:[{role:'assistant',content:'',tool_calls:[call]}],repairs:0}],generation:0,steps:0,steering:[],planOnly:false,instructionsHash:null};
+  const state:RunState={frames:[{id:'agent',role:'agent',messages:[],repairs:0},{id:'coder',role:'subagent',subagentMode:'worker',messages:[{role:'assistant',content:'',tool_calls:[call]}],repairs:0}],generation:0,steps:0,steering:[],planOnly:false,instructionsHash:null};
   store.setState(`run:${chat.id}`,state);store.setState(`native:frame:${chat.id}:coder`,state.frames[1].messages);
   const jobs=new ProcessJobs(store,tools);tools.configureMutationGuard((root,owner)=>jobs.guard(root,owner));
-  const origin:ProcessOrigin={projectId:project.id,chatId:chat.id,frameId:'coder',taskId:'architect',callId:call.id,commandId:'real-command',generation:0,modeVersion:store.chat(chat.id).modeVersion??0,instructionsHash:null,targets:[],approvalMode:'autonomous'};
+  const origin:ProcessOrigin={projectId:project.id,chatId:chat.id,frameId:'coder',taskId:'agent',callId:call.id,commandId:'real-command',generation:0,modeVersion:store.chat(chat.id).modeVersion??0,instructionsHash:null,targets:[],approvalMode:'autonomous'};
   cleanup.push(async()=>{await jobs.close();await tools.dispose();store.close();await rm(root,{recursive:true,force:true});});
   beforeStart?.(tools,store);
   const handle=jobs.start(origin,action).data as {id:string};

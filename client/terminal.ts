@@ -10,7 +10,7 @@ const object = (value: unknown): Record<string, unknown> => value && typeof valu
 const commandNames = new Set(['run_shell', 'execute_python', 'run_tests','start_process']);
 function lifecycle(value: Record<string,unknown>): value is unknown & CommandEvent & Record<string,unknown> {
   return typeof value.commandId === 'string' && typeof value.agentId === 'string' && typeof value.sessionId === 'string'
-    && ['architect','coder','critic'].includes(String(value.role))
+    && ['agent','subagent','architect','coder','critic'].includes(String(value.role))
     && ['running','completed','failed','interrupted','uncertain','not_started'].includes(String(value.status))
     && commandNames.has(String(object(value.action).name)) && !!object(value.action).args;
 }

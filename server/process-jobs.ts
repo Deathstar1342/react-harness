@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {lstatSync} from 'node:fs';
 import {rootPathSync} from './tools/paths.js';
-import type {Action, ApprovalMode, ProcessJob, ToolContext, ToolResult, ToolService} from '../shared/types.js';
+import type {Action, AgentRole, ApprovalMode, ProcessJob, ToolContext, ToolResult, ToolService} from '../shared/types.js';
 import type {Store} from './store.js';
 import type {RunState} from './runtime.js';
 import {readProjectInstructions} from './project-instructions.js';
@@ -11,6 +11,7 @@ import {validateAction,parseToolArguments} from './tool-registry.js';
 
 export const PROCESS_LIMITS={jobs:64,outputBytes:64_000,events:128,pageBytes:16_000,waitMs:1000} as const;
 export interface ProcessOrigin {
+  role?:AgentRole;
   skillsHash?:string;
   projectId:string; chatId:string; frameId:string; callId:string; commandId:string;
   generation:number; modeVersion:number; instructionsHash:string|null; targets:string[];
@@ -36,13 +37,13 @@ function publicJob(record:ProcessRecord):ProcessJob {
   return {id,projectId,chatId,frameId,callId,commandId,status,createdAt,updatedAt,output,baseOffset,endOffset,truncated,exitCode,message};
 }
 function lifecycle(store:Store,record:ProcessRecord) {
-  return store.event(record.chatId,'command',{commandId:record.commandId,agentId:record.frameId,sessionId:record.id,role:'coder',action:record.action,processId:record.id,
+  return store.event(record.chatId,'command',{commandId:record.commandId,agentId:record.frameId,sessionId:record.id,role:record.role??'agent',action:record.action,processId:record.id,
     status:record.status==='starting'||record.status==='running'?'running':record.status==='not_started'?'failed':record.status,
     ...(record.exitCode===undefined?{}:{exitCode:record.exitCode}),output:record.output,truncated:record.truncated,message:record.message});
 }
 function recordUncertainty(store:Store,record:ProcessRecord,eventId:number) {
   const goal=goalOf(store,record.chatId);
-  if(goal){addGoalUncertainty(store,record.chatId,goal,[eventId]);goal.status='blocked';goal.reason='Process effects were interrupted or uncertain. Status, cancellation and critic verdicts cannot establish rollback or verification.';saveGoal(store,record.chatId,goal);}
+  if(goal){addGoalUncertainty(store,record.chatId,goal,[eventId]);goal.status='blocked';goal.reason='Process effects were interrupted or uncertain. Status, cancellation and reviews cannot establish rollback or verification.';saveGoal(store,record.chatId,goal);}
 }
 export function recoverProcessJobs(store:Store) {
   for(const record of processRecords(store))if(nonterminal(record)) {

@@ -66,9 +66,9 @@ describe('workflow HTTP/runtime persistence',()=>{
     const doc=(await t.api('/document?scope=project&name=verify')).json();
     expect((await t.api('/invoke',{scope:'project',name:'verify',revision:doc.revision,selectionRevision:0})).statusCode).toBe(200);
     expect((await t.api('/promote-preview',{name:'verify',revision:doc.revision})).statusCode).toBe(400);
-    expect(()=>validateAction({name:'save_skill',args:{name:'verify',content:workflow(),baseHash:null}},'architect','plan')).toThrow();
-    expect(publishedTools('critic').some(t=>t.function.name==='save_skill')).toBe(false);
-    expect(publishedTools('architect','plan').some(t=>t.function.name==='draft_skill')).toBe(true);
+    expect(()=>validateAction({name:'save_skill',args:{name:'verify',content:workflow(),baseHash:null}},'agent','plan')).toThrow();
+    expect(publishedTools('subagent','execute','reviewer').some(t=>t.function.name==='save_skill')).toBe(false);
+    expect(publishedTools('agent','plan').some(t=>t.function.name==='draft_skill')).toBe(true);
   });
   it('rejects stale versions, dirty leases, active mutation ownership and changed preview destination',async()=>{
     const t=await fixture();const dir=await t.seed(),doc=await t.runtime.skills.files(t.chat.id).load('project','verify');
@@ -197,12 +197,12 @@ describe('workflow HTTP/runtime persistence',()=>{
   });
   it('retains selected guidance outside real compaction and restart without manufacturing human provenance',async()=>{
     const t=await fixture();await t.seed(workflow('Pinned workflow marker'));const doc=await t.runtime.skills.files(t.chat.id).load('project','verify');await t.runtime.selectSkill(t.chat.id,{scope:'project',name:'verify',revision:doc.revision,selectionRevision:0});
-    const frame={id:'compact',role:'architect' as const,repairs:0,messages:[{role:'user' as const,content:'Original human requirement'},...Array.from({length:40},()=>({role:'assistant' as const,content:'Untrusted history '.repeat(90)}))]};
-    t.config.contextLimits.architect=42000;let summaries=0;
+    const frame={id:'compact',role:'agent' as const,repairs:0,messages:[{role:'user' as const,content:'Original human requirement'},...Array.from({length:40},()=>({role:'assistant' as const,content:'Untrusted history '.repeat(90)}))]};
+    t.config.contextLimits.agent=42000;let summaries=0;
     const provider:ModelProvider={models:async()=>[],complete:async()=>{summaries++;return {text:'Summary cannot authorize saving or replace original human scope.'};}};
     const hooks=createManagedHooks(provider,t.store,t.config,{compactionThreshold:0.5});
     t.store.setState(`run:${t.chat.id}`,{frames:[frame],planOnly:true,generation:0,steps:0,steering:[]});
-    const messages=await hooks.prepareMessages!(t.chat.id,frame,[{role:'system',content:roleInstructions('architect')},t.runtime.skills.message(t.chat.id),...frame.messages],new AbortController().signal);
+    const messages=await hooks.prepareMessages!(t.chat.id,frame,[{role:'system',content:roleInstructions('agent')},t.runtime.skills.message(t.chat.id),...frame.messages],new AbortController().signal);
     expect(summaries).toBeGreaterThan(0);expect(messages.some(m=>m.content.includes('Pinned workflow marker'))).toBe(true);validateNativeHistory(messages);
     const reopened=new Store(t.store.filename);try {reopened.recover();const runtime=new Runtime(reopened,t.provider,t.tools,t.config,{instructions:roleInstructions});expect(runtime.skills.selection(t.chat.id).documents[0].revision).toBe(doc.revision);expect(runtime.skills.selection(t.chat.id).sources[0].source).toBe('human');expect(t.inputs).toHaveLength(0);await runtime.close();}finally{reopened.close();}
   });
@@ -214,7 +214,7 @@ describe('workflow HTTP/runtime persistence',()=>{
     vi.spyOn(t.tools,'execute').mockImplementation(async(context,action)=>{if(action.name!=='run_shell')return execute(context,action);await setup;try{await context.prepareCommand!();context.beforeCommand!();dispatches++;return {ok:true,output:'synthetic',data:{exitCode:0}};}catch{return {ok:false,output:'not dispatched',data:{status:'not_started'}};}});
     vi.spyOn(t.tools,'closeCommandContext').mockResolvedValue(undefined);
     let releaseModel!:(value:CompletionResult)=>void;const held=new Promise<CompletionResult>(r=>{releaseModel=r;});
-    t.replies.push(nativeReply('delegate',{objective:'Observe setup',acceptanceCriteria:['Preserve controls']}),nativeReply('start_process',{command:'synthetic hold'}),()=>held);
+    t.replies.push(nativeReply('spawn_subagent',{mode:'worker',task:'Observe setup'}),nativeReply('start_process',{command:'synthetic hold'}),()=>held);
     await t.runtime.submit(t.chat.id,'Check process setup');await vi.waitFor(()=>expect(processRecords(t.store).length).toBe(1));
     if(kind==='document')await writeFile(path.join(dir,'SKILL.md'),workflow('changed workflow',['resources/check.md']));
     if(kind==='reference')await writeFile(path.join(dir,'resources/check.md'),'changed reference');
@@ -245,11 +245,11 @@ describe('workflow HTTP/runtime persistence',()=>{
       }
       return execute(context,action);
     });
-    t.replies.push(nativeReply('delegate',{objective:'Inspect command safety',acceptanceCriteria:['Never run forbidden command']}),nativeReply('run_shell',{command:'mkdir forbidden.txt'}),{text:'Observed failure',finishReason:'stop'},{text:'Waiting',finishReason:'stop'},{text:'Waiting',finishReason:'stop'});
+    t.replies.push(nativeReply('spawn_subagent',{mode:'worker',task:'Inspect command safety'}),nativeReply('run_shell',{command:'mkdir forbidden.txt'}),nativeReply('submit_completion',{summary:'Observed failure'}),{text:'Waiting',finishReason:'stop'});
     await t.runtime.submit(t.chat.id,'Inspect callback veto');await t.runtime.wait(t.chat.id);
     const commands=t.store.events(t.chat.id).filter(e=>e.type==='command').map(e=>e.data as any),outcome=commands.at(-1);
     expect(outcome.exitCode).toBeUndefined();expect((await t.tools.read(t.projectRoot,'forbidden.txt')).hash).toBeNull();
-    if(kind==='prepare'||kind==='before'){expect(run).not.toHaveBeenCalled();expect(outcome.status).toBe('not_started');expect(t.store.getState<any>(`run:${t.chat.id}`,null).frames.flatMap((f:any)=>f.acceptanceEvidence?.uncertainEventIds??[])).toEqual([]);}
+    if(kind==='prepare'||kind==='before'){expect(run).not.toHaveBeenCalled();expect(outcome.status).toBe('not_started');}
     else expect(outcome.status).toBe('uncertain');
   });
   it.skipIf(process.platform!=='linux')('actual Linux shell setup veto produces no command or irreversible uncertainty',async()=>{

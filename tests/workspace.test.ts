@@ -81,5 +81,17 @@ describe('workspace settings and folder explorer API',()=>{
     expect((await first.app.inject('/api/directories?path=relative')).statusCode).toBe(400);
     expect((await first.app.inject({method:'GET',url:'/api/directories',headers:{origin:'https://untrusted.example'}})).statusCode).toBe(403);
     expect((await first.app.inject({method:'PATCH',url:'/api/workspace',headers:{origin:'https://untrusted.example'},payload:{workspaceRoot:root}})).statusCode).toBe(403);
+    expect((await first.app.inject({method:'PATCH',url:'/api/workspace',payload:{workspaceRoot:config.dataDir}})).statusCode).toBe(400);
+  });
+  it('falls back from a self-overlapping HARNESS_WORKSPACE_ROOT inside the checkout state directory',async()=>{
+    const root = await mkdtemp(path.join(tmpdir(),'harness-workspace-'));
+    cleanup.push(async()=>{await rm(root,{recursive:true,force:true});});
+    const stateDir = path.join(root,'state');
+    const badWorkspace = path.join(stateDir,'projects');
+    const config = readConfig({HARNESS_DATA_DIR:stateDir,HARNESS_WORKSPACE_ROOT:badWorkspace});
+    const {app} = await createApp({config,tools:new WorkspaceTools(),provider:{models:async()=>[],complete:async()=>{throw new Error('Model calls not expected');}},hooks:{instructions:roleInstructions}});
+    cleanup.push(()=>app.close());
+    const ws = (await app.inject('/api/workspace')).json<WorkspaceSettings>();
+    expect(ws.workspaceRoot).not.toBe(badWorkspace);
   });
 });

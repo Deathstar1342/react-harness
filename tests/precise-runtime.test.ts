@@ -1,7 +1,7 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import path from 'node:path';
-import {orchestrationFixture,call,complete,pass,stateOf} from './orchestration-fixture.js';
+import {orchestrationFixture,call,complete} from './orchestration-fixture.js';
 import {processRecords} from '../server/process-jobs.js';
 import {goalOf} from '../server/goals.js';
 import {validateNativeHistory} from '../server/provider.js';
@@ -87,7 +87,7 @@ describe('M25 real runtime/SQLite policy boundaries with synthetic model/process
     const before=await t.tools.read(t.root,'result.txt');t.store.updateChat(t.chat.id,{approvalMode:'review'});
     const delegate=t.delegate(1,{paths:['result.txt','dest']});
     // New nested guidance invalidates the first proposal; the refreshed call is explicit.
-    t.replies.push(delegate,t.delegate(1,{paths:['result.txt','dest']}),call('rename_file',{path:'result.txt',destination:'dest/result.txt',baseHash:before.hash}),complete(),pass(),complete());
+    t.replies.push(delegate,t.delegate(1,{paths:['result.txt','dest']}),call('rename_file',{path:'result.txt',destination:'dest/result.txt',baseHash:before.hash}),complete(),complete());
     await t.run();const approval=t.store.approvals(t.chat.id).find(item=>item.status==='pending')!;expect(approval).toBeDefined();
     await writeFile(path.join(t.root,'dest','AGENTS.md'),'Changed applicable rules');
     await expect(t.runtime.decide(approval.id,'approve')).rejects.toMatchObject({statusCode:409});await t.runtime.wait(t.chat.id);
@@ -100,7 +100,7 @@ describe('M25 real runtime/SQLite policy boundaries with synthetic model/process
     const execute=t.tools.execute.bind(t.tools);
     vi.spyOn(t.tools,'execute').mockImplementation(async(ctx,action)=>{if(action.name!=='run_shell')return execute(ctx,action);context=ctx;await ctx.prepareCommand!();ctx.beforeCommand!();started.resolve();return finish.promise;});
     vi.spyOn(t.tools,'closeCommandContext').mockResolvedValue(undefined);
-    t.replies.push(t.delegate(),call('start_process',{command:'synthetic long process'}),async()=>{await started.promise;return call('patch_file',{path:'result.txt',baseHash:(await t.tools.read(t.root,'result.txt')).hash,edits:[{startLine:1,deleteCount:1,text:'forbidden'}]});},complete(),async()=>{finish.resolve({ok:true,output:'',data:{exitCode:0}});await t.runtime.processes.drainChat(t.chat.id);return complete();},call('read_file',{path:'result.txt'}),pass(),complete());
+    t.replies.push(t.delegate(),call('start_process',{command:'synthetic long process'}),async()=>{await started.promise;return call('patch_file',{path:'result.txt',baseHash:(await t.tools.read(t.root,'result.txt')).hash,edits:[{startLine:1,deleteCount:1,text:'forbidden'}]});},complete(),async()=>{finish.resolve({ok:true,output:'',data:{exitCode:0}});await t.runtime.processes.drainChat(t.chat.id);return complete();},complete());
     await t.run();expect(processRecords(t.store)).toHaveLength(0);const approval=t.store.approvals(t.chat.id)[0];expect(approval.action.name).toBe('start_process');
     await t.runtime.decide(approval.id,'approve');await t.runtime.wait(t.chat.id);
     expect(processRecords(t.store)[0].status).toBe('completed');expect(context?.mutationOwner).toBeTypeOf('symbol');

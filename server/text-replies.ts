@@ -18,9 +18,9 @@ export const textReplyCorrection: ModelMessage = {
   role: 'user',
   content: [
     'Application format correction: Your previous response was rejected.',
-    '1. Output ONLY ONE raw JSON object with EXACTLY these 3 keys: {"message": "", "action": "<action_name>", "parameters": {...}}.',
-    '2. Pick ONLY an action name that appears in the Allowed actions list for your current role (architect uses list_files/read_file/set_plan/delegate/ask_user/submit_completion; coder uses list_files/read_file/write_file/apply_diff/run_shell/run_tests/submit_completion — coder CANNOT call delegate, create_file, or run_command).',
-    '3. Ensure "parameters" strictly includes EVERY required property in that action schema (for example: write_file requires "baseHash" (string hash from read_file, or null for a brand-new file); delegate requires "objective" (string) and "acceptanceCriteria" (non-empty string array)).',
+    '1. Output ONLY ONE raw JSON object with EXACTLY these 3 keys: {"message": "", "action": "<action_name_or_null>", "parameters": {...}}.',
+    '2. Pick ONLY an action name that appears in the Allowed actions list for your current role and mode (e.g., list_files, read_file, write_file, patch_file, run_shell, run_tests, set_plan, spawn_subagent, ask_user, submit_completion).',
+    '3. Ensure "parameters" strictly includes EVERY required property in that action schema (for example: write_file and patch_file require "baseHash" — the SHA-256 string from read_file, or null for a brand-new file; when "action" is null, "parameters" MUST be {} and "message" MUST be non-empty).',
     '4. Do NOT include any prose, headings, or extra blocks outside the single JSON object.',
   ].join('\n'),
 };
@@ -89,15 +89,13 @@ const contextPrefixes = [
   'Repository overview from the start of this run.',
   'Authoritative runtime controls ',
   'Explicit human Resume of the original assignment.',
-  'Advisory Coder context.',
-  'Observed review evidence ',
 ];
 
 function isContextEnvelope(message: ModelMessage): boolean {
   return message.role === 'user' && contextPrefixes.some(prefix => message.content.startsWith(prefix));
 }
 
-function compactToolResultForWire(raw: string): unknown {
+export function compactToolResultForWire(raw: string): unknown {
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!object(parsed) || typeof parsed.ok !== 'boolean' || typeof parsed.output !== 'string') return raw;
@@ -198,11 +196,11 @@ export function textRequest(input: Parameters<ModelProvider['complete']>[0]) {
   if (tools?.length) {
     const actionRule = toolChoice === 'required'
       ? 'A listed action is required on this turn ("action" must not be null).'
-      : 'For any request to create, write, modify, inspect, or test code/apps, you MUST pick a listed action (e.g., list_files, inspect_new_plan_path, set_plan, delegate) and set "message": "". Only use "action": null for pure greetings or after all delegated code is verified.';
+      : 'When workspace inspection, file edits, commands, planning, or subagent work are needed, pick a listed action (e.g., list_files, read_file, write_file, patch_file, run_shell, set_plan, spawn_subagent) and set "message": "". Use {"message": "<concise Markdown reply>", "action": null, "parameters": {}} for conversational answers or after requested workspace actions are complete.';
     const policy = [
-      'TEXT JSON TRANSPORT (STRICT JSON ONLY, ZERO PROSE). Native tool calling is disabled. We (the runtime/user) will run the commands and make the file changes ourselves from your JSON instruction and return the result to you.',
-      'Your ENTIRE reply must be a single JSON object with these exact 3 keys: {"message": "", "action": "<action_name>", "parameters": {...}}.',
-      'NEVER write source code, HTML, or Python scripts inside "message". To build an app or script, first inspect/plan (e.g. inspect_new_plan_path, set_plan) or delegate to the coder using "action": "delegate" with parameters: {"objective": "...", "acceptanceCriteria": ["..."], "paths": ["..."]}.',
+      'TEXT JSON TRANSPORT (STRICT JSON ONLY, ZERO PROSE OUTSIDE JSON). Native tool calling is disabled for this transport; the runtime executes your JSON action and returns the result.',
+      'Your ENTIRE reply must be a single JSON object with these exact 3 keys: {"message": "", "action": "<action_name_or_null>", "parameters": {...}}.',
+      'Do not dump unapplied project files into "message" instead of editing the workspace—use write_file or patch_file (in execute mode) to create or modify files.',
       actionRule,
       'Allowed actions (name, description, and required parameters schema):',
       JSON.stringify(tools.map(tool => tool.function)),
@@ -248,10 +246,6 @@ export function decodeTextReply(result: CompletionResult, tools: NativeToolDefin
     if (!object(parameters)) throw new TextReplyFormatError();
     if (action === null) {
       if (required || Object.keys(parameters).length || !message.trim()) throw new TextReplyFormatError();
-      if (/(?:<!DOCTYPE html>|import\s+\w+|def\s+\w+\s*\(|class\s+\w+[\s(:]|function\s+\w+\s*\()/i.test(message)) {
-        console.error('[text-replies] Rejected lazy code dump in message with action: null');
-        throw new TextReplyFormatError();
-      }
       return { ...result, text: message };
     }
     if (!tools.some(tool => tool.function.name === action)) {

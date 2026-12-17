@@ -7,13 +7,13 @@ import { chromium, expect } from '@playwright/test';
 import { createApp } from '../server/app.js';
 import { readConfig } from '../server/config.js';
 import { roleInstructions } from '../server/prompts.js';
-import { orchestrationFixture, call, complete, pass, stateOf } from './orchestration-fixture.js';
+import { orchestrationFixture, call, complete } from './orchestration-fixture.js';
 
 const t=await orchestrationFixture(2);await t.seed();
 t.store.updateChat(t.chat.id,{mode:'plan',modeVersion:1});
 t.replies.push({text:'Goal captured in planning mode. Start building explicitly to inspect and review the files.',finishReason:'stop'});
-for(let phase=1;phase<=2;phase++)t.replies.push(input=>{const goal=stateOf(input).goal;return t.delegate(phase,{goal:{goalId:goal.id,goalRevision:goal.revision,criterionIds:goal.criteria.map((item:{id:string})=>item.id)}});},call('read_file',{path:'result.txt'}),complete(),call('read_file',{path:'result.txt'}),pass());
-t.replies.push(input=>{const {goal,plan,modeVersion}=stateOf(input);return call('request_goal_completion',{goalId:goal.id,goalRevision:goal.revision,planId:plan.id,planVersion:plan.version,modeVersion,reviewEventIds:goal.reviews.map((item:{eventId:number})=>item.eventId)});});
+for(let phase=1;phase<=2;phase++)t.replies.push(t.delegate(phase),call('read_file',{path:'result.txt'}),complete());
+t.replies.push(complete());
 const config=readConfig({PORT:'3186',STARK_BASE_URL:'http://127.0.0.1:1/synthetic',STARK_API_KEY:'synthetic-fixture',HARNESS_DATA_DIR:path.join(t.root,'data'),HARNESS_WORKSPACE_ROOT:path.join(t.root,'workspace')});
 const {app}=await createApp({config,store:t.store,provider:t.provider,tools:t.tools,hooks:{instructions:roleInstructions}});
 const address=await app.listen({host:'127.0.0.1',port:config.port});
@@ -22,7 +22,7 @@ try {
   const page=await browser.newPage({viewport:{width:1440,height:1000}});const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto(address);await page.getByRole('navigation',{name:'Conversations'}).getByRole('button',{name:'Scenario',exact:true}).click();
   await page.getByRole('button',{name:'/goal',exact:true}).click();
-  const composer=page.getByRole('textbox',{name:'Message the architect'});
+  const composer=page.getByRole('textbox',{name:'Message the agent'});
   await composer.fill('/goal Inspect both phases\n- Read and independently review the required files');
   await page.getByRole('button',{name:'Send message',exact:true}).click();
   const indicator=page.getByRole('button',{name:/Goal · waiting for user · 0\/2 phases/});await expect(indicator).toBeVisible();

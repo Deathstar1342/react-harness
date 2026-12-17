@@ -15,7 +15,6 @@ export type Input = Parameters<ModelProvider['complete']>[0];
 export type Reply = CompletionResult | ((input: Input) => CompletionResult | Promise<CompletionResult>);
 export const call = (name: string, args: Record<string,unknown> = {}) => nativeReply(name, args);
 export const complete = () => call('submit_completion', {summary: 'Bounded assignment evidence submitted; later scope remains.'});
-export const pass = () => call('review_result', {verdict: 'pass', findings: ['Inspected recorded evidence for the assigned criterion.']});
 export const stateOf = (input: Input) => JSON.parse(input.messages.find(message=>message.content.startsWith('Authoritative task state'))!.content.split('\n').slice(1).join('\n'));
 export const testResult = (status: 'passed'|'failed'|'error'|'skipped'): ToolResult => ({
   ok: status === 'passed', output: `Synthetic command/report: ${status}`, data: { exitCode: status === 'failed' ? 1 : 0,
@@ -37,7 +36,6 @@ export async function orchestrationFixture(phases = 1, persistent = false, manag
   const tools: ToolService = {
     processLifecycle:workspace.processLifecycle,
     planningRoot:workspace.planningRoot.bind(workspace),
-    assertCoderContextPath:workspace.assertCoderContextPath.bind(workspace),
     configureMutationGuard:workspace.configureMutationGuard.bind(workspace),
     closeCommandContext:workspace.closeCommandContext.bind(workspace),
     restore:workspace.restore.bind(workspace), restoreMove:workspace.restoreMove.bind(workspace),
@@ -59,18 +57,18 @@ export async function orchestrationFixture(phases = 1, persistent = false, manag
   }};
   const config = readConfig({
     ...(persistent ? {HARNESS_HOME:home,HARNESS_DATA_DIR:path.join(home,'data'),HARNESS_WORKSPACE_ROOT:path.join(base,'workspaces')} : {}),
-    ...(managedCriticBoundary ? {CRITIC_INPUT_TOKEN_LIMIT:'40000',MODEL_MAX_OUTPUT_TOKENS:'256',TOKENS_PER_MINUTE:'2000000'} : {}),
+    ...(managedCriticBoundary ? {AGENT_INPUT_TOKEN_LIMIT:'40000',SUBAGENT_INPUT_TOKEN_LIMIT:'40000',MODEL_MAX_OUTPUT_TOKENS:'256',TOKENS_PER_MINUTE:'2000000'} : {}),
   });
   const hooks = managedCriticBoundary ? createManagedHooks(provider,store,config) : {instructions:roleInstructions};
   if (managedCriticBoundary && 'complete' in hooks && hooks.complete) {
     const complete = hooks.complete;
-    hooks.complete = (role,input,check) => complete(role,input,role==='critic' && check ? async signal=>{
+    hooks.complete = (role,input,check) => complete(role,input,role==='subagent' && check ? async signal=>{
       await managedCriticBoundary();
       return check(signal);
     } : check);
   }
   const runtime = new Runtime(store,provider,tools,config,hooks);
-  const delegate = (phase = 1, extra: Record<string,unknown> = {}) => call('delegate',{objective:`Deliver phase ${phase}`,acceptanceCriteria:[`Inspect evidence for phase ${phase}; preserve manual.txt`],paths:['result.txt','README.md'],planStep:reference(phase),...extra});
+  const delegate = (phase = 1, extra: Record<string,unknown> = {}) => call('spawn_subagent',{mode:'worker',task:`Deliver phase ${phase}`,paths:['result.txt','README.md'],planStep:reference(phase),...extra});
   return {root,store,chat,plan,reference,replies,requests,executed,commandResults,tools,runtime,config,provider,delegate,
     seed: (name='result.txt',content='Original observed file')=>writeFile(path.join(root,name),content),
     run: async(text='Implement the full plan; preserve manual.txt')=>{await runtime.submit(chat.id,text);await runtime.wait(chat.id);},

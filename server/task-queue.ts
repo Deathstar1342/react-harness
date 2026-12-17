@@ -133,7 +133,8 @@ export class TaskQueue {
   const frame=parseNativeJSON(row.data,1100000);if(!Array.isArray(frame)||frame.length>4096)throw queueError('Native acceptance frame unavailable.',503);
   validateNativeHistory(frame);
   const calls=frame.flatMap(m=>m.role==='assistant'&&Array.isArray(m.tool_calls)?m.tool_calls:[]).filter(call=>call.id===r.callId),answers=frame.filter(m=>m.role==='tool'&&m.tool_call_id===r.callId);
-  if(calls.length!==1||calls[0].function?.name!==(r.kind==='goal'?'request_goal_completion':'submit_completion')||answers.length!==1||typeof answers[0].content!=='string'||!equal(parseNativeJSON(answers[0].content,8192),result))throw queueError('Native call/result correlation unavailable.',503);
+  const validGoalCall = calls[0]?.function?.name === 'submit_completion' || calls[0]?.function?.name === 'request_goal_completion';
+  if(calls.length!==1||(r.kind==='goal'?!validGoalCall:calls[0].function?.name!=='submit_completion')||answers.length!==1||typeof answers[0].content!=='string'||!equal(parseNativeJSON(answers[0].content,8192),result))throw queueError('Native call/result correlation unavailable.',503);
  }
  async settled(chatId:string){if(this.stopped)return;const found=this.locate(chatId);if(!found?.task)return;const {q,task,projectId}=found;
   if(task.status!=='accepted'||!task.claim?.receipt){if(task.status==='running')this.store.transaction(()=>this.failed(chatId,'Runtime settled without original native acceptance. No task was skipped.'));return;}

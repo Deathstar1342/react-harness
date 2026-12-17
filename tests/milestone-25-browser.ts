@@ -7,7 +7,7 @@ import {createApp} from '../server/app.js';
 import {readConfig} from '../server/config.js';
 import {roleInstructions} from '../server/prompts.js';
 import {processRecords} from '../server/process-jobs.js';
-import {orchestrationFixture,call,complete,pass,type Reply} from './orchestration-fixture.js';
+import {orchestrationFixture,call,complete,type Reply} from './orchestration-fixture.js';
 
 const t=await orchestrationFixture();await t.seed();t.store.updateChat(t.chat.id,{approvalMode:'review'});
 const execute=t.tools.execute.bind(t.tools);
@@ -19,7 +19,7 @@ t.tools.execute=async(context,action)=>{
 };
 t.tools.closeCommandContext=async()=>{};
 const observe:Reply=()=>{const record=processRecords(t.store,undefined,t.chat.id)[0];if(record&&['starting','running'].includes(record.status)){t.replies.unshift(observe);return call('process_status',{processId:record.id,waitMs:1000});}return complete();};
-t.replies.push(t.delegate(),call('start_process',{command:'synthetic-process-fixture',timeoutMs:600000}),observe,call('read_file',{path:'result.txt'}),pass(),{text:'Stopped process. Prior effects were not rolled back; the interrupted assignment remains unaccepted.',finishReason:'stop'});
+t.replies.push(t.delegate(),call('start_process',{command:'synthetic-process-fixture',timeoutMs:600000}),observe,{text:'Stopped process. Prior effects were not rolled back; the interrupted assignment remains unaccepted.',finishReason:'stop'});
 const config=readConfig({PORT:'3188',STARK_BASE_URL:'http://127.0.0.1:1/synthetic',STARK_API_KEY:'synthetic-fixture',HARNESS_DATA_DIR:path.join(t.root,'data'),HARNESS_WORKSPACE_ROOT:path.join(t.root,'workspace')});
 const {app}=await createApp({config,store:t.store,provider:t.provider,tools:t.tools,hooks:{instructions:roleInstructions}});
 const address=await app.listen({host:'127.0.0.1',port:config.port}),browser=await chromium.launch({channel:'chrome',headless:true});
@@ -27,7 +27,7 @@ const receipts=process.env.M25_RECEIPTS??'test-results';await mkdir(receipts,{re
 try{
   const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto(address);await page.getByRole('navigation',{name:'Conversations'}).getByRole('button',{name:'Scenario',exact:true}).click();
-  const composer=page.getByRole('textbox',{name:'Message the architect'});
+  const composer=page.getByRole('textbox',{name:'Message the agent'});
   await composer.fill('Start the controlled long-process fixture');await page.getByRole('button',{name:'Send message',exact:true}).click();
   await expect(page.getByRole('button',{name:'Approve',exact:true})).toBeVisible();expect(processRecords(t.store)).toHaveLength(0);
   await page.getByRole('button',{name:'Approve',exact:true}).click();
@@ -41,7 +41,7 @@ try{
   expect(t.store.plan(t.chat.id).phases[0].steps[0].status).toBe('blocked');
   await page.getByRole('button',{name:'Close terminal',exact:true}).click();
   const before=await t.tools.read(t.root,'result.txt');
-  t.replies.push(t.delegate(1,{paths:['result.txt','renamed.txt']}),call('rename_file',{path:'result.txt',destination:'renamed.txt',baseHash:before.hash}),complete(),call('read_file',{path:'renamed.txt'}),pass(),{text:'File move recorded with both paths.',finishReason:'stop'});
+  t.replies.push(t.delegate(1,{paths:['result.txt','renamed.txt']}),call('rename_file',{path:'result.txt',destination:'renamed.txt',baseHash:before.hash}),complete(),{text:'File move recorded with both paths.',finishReason:'stop'});
   await composer.fill('Move the fixture file');await page.getByRole('button',{name:'Send message',exact:true}).click();
   await expect(page.getByRole('button',{name:'Approve',exact:true})).toBeVisible();await page.getByRole('button',{name:'Approve',exact:true}).click();
   await expect(page.getByText('File move recorded with both paths.',{exact:true})).toBeVisible();

@@ -2,13 +2,13 @@
 
 The supported source launch is `npm start`, which serves the app on a local address for use in your browser. See the [setup guide](docs/setup.md).
 
-A local chat workspace for models served through STARK's OpenAI-compatible Chat Completions API. The architect delegates implementation to a coder and brings in a critic to review scope, changes and verification evidence. React/TypeScript, a local Node.js 24 backend, node:sqlite and a local Monaco editor preserve conversations and editing state.
+A local Codex-inspired glassmorphic chat workspace for models served through STARK's OpenAI-compatible Chat Completions API. A single full-capability primary **agent** handles conversation, repository exploration, planning (`set_plan`), direct file editing, and command/test execution, and can spawn isolated **subagents** (`explore`, `worker`, `reviewer`) on demand via `spawn_subagent` when a task benefits from bounded context or independent review. React/TypeScript, a local Node.js 24 backend, `node:sqlite`, and a local Monaco editor preserve conversations, uncommitted changes, and editing state.
 
-## Text-only models
+## Native & text-compatible models
 
-This branch sends ordinary Chat Completions messages and asks the model for one complete JSON reply. Invalid action replies can receive up to two format corrections per turn. Each request counts against the app's normal budget. The app validates each complete action and applies its workspace and approval rules.
+The runtime supports native OpenAI-compatible `tool_calls` (streaming and non-streaming) as well as bounded JSON action fallback for text-only models. Invalid text action replies can receive up to two format corrections per turn within the configured account budget. Every action passes deterministic schema validation, path confinement, version/lease checks, and workspace approval rules before execution.
 
-Set the architect, coder, and critic to the exact text-only model IDs from your provider in the checkout configuration file or Settings. Update existing chat overrides if they still name a tool-capable model.
+Configure `AGENT_MODEL` (and optional `SUBAGENT_MODEL`, which defaults to `AGENT_MODEL` when blank) in the checkout `.env` or the glassmorphic **Settings** menu, or switch models inline per thread from the composer bar.
 
 ## Run locally
 
@@ -21,29 +21,29 @@ npm start
 
 After setup, run `npm start` and open the local address printed in the terminal. Startup builds missing or stale web assets. Optional Bash and PowerShell wrappers follow the same flow.
 
-Put your provider address/key and exact role models in the checkout’s private `.env` or use Settings. Existing settings are preserved. The provider receives text messages. The application decodes actions from one validated JSON object. No work credentials are needed to validate independent source/runtime behavior. Work-only STARK acceptance remains deferred.
+Put your provider address/key and model IDs in the checkout’s private `.env` or use **Settings**. Existing settings and legacy `ARCHITECT_MODEL` / `CODER_MODEL` entries migrate cleanly. No work credentials are needed to validate independent source/runtime behavior. Work-only STARK acceptance remains deferred.
 
-## Work with projects and chats
+## Work with projects and threads
 
-Choose a workspace folder in Settings. Create a new project or open an existing local project folder with Import. Changes apply to the selected folder. Removing a project requires confirmation and a fresh review of its canonical path.
+Use the left glassmorphic sidebar to start a **New thread**, manage sequential **Automations** (task queue) or reusable **Skills**, or create/import project folders. Hovering threads and project folders reveals quick actions while keeping timestamps and status clean. Removing a project requires confirmation and a fresh review of its canonical path.
 
 Chats, goals, plans, approvals, personal skills and execution receipts persist under the checkout's private `.harness/` directory. See the [setup guide](docs/setup.md) for upgrading from the former storage location.
 
-Send `/plan ...` to plan without new mutations. Send `/btw ...` or another message during a run to steer it at the next safe boundary. Pause, resume, and interrupt are available in the chat. Cancelling does not undo changes already applied. After a backend restart, resume explicitly; an uncertain command is reported instead of blindly replayed.
+Switch between **Code** (`execute`) and **Plan** (`plan`) directly in the floating composer pill or send `/plan ...` to explore and plan without workspace mutations. Send `/btw ...` or another message during a run to steer it at the next safe boundary. Pause, resume, and interrupt are available in the chat header and composer. Cancelling does not undo changes already applied. After a backend restart, resume explicitly; an uncertain command is reported instead of blindly replayed.
 
-Put project conventions in a root `AGENTS.md` (see [example](docs/examples/AGENTS.md.example)). The architect, coder, and critic receive fresh guidance automatically, separately from conversation summaries. Explicit user requests take precedence; runtime permissions, approval rules, and the response protocol still apply. Scoped project guidance follows the current revision-aware discovery rules; see the [API contract](docs/api-contract.md).
+Put project conventions in a root `AGENTS.md` (see [example](docs/examples/AGENTS.md.example)). Both the primary agent and spawned subagents receive fresh guidance automatically, separately from conversation summaries. Explicit user requests take precedence; runtime permissions, approval rules, and the response protocol still apply. Scoped project guidance follows the current revision-aware discovery rules; see the [API contract](docs/api-contract.md).
 
 Use a regular UTF-8 text file of at most 32,000 bytes. Missing or empty files are supported; invalid, oversized, symbolic-linked, or hard-linked files stop the run until repaired or removed. Changes are checked around requests and before execution, including after approval waits and on resume, without relying on file-watcher notifications. Changed guidance discards prepared proposals for reconsideration and invalidates their approvals. It does not undo completed work or stop an already running command. See the [API contract](docs/api-contract.md) for current guidance recovery and freshness limits.
 
 ## Approvals and editing
 
-Open **Settings** to select an approval level for the current chat or set the default for future chats. These are separate controls and save immediately. Pause active work and resolve pending proposals before changing the current chat's mode; changing a default does not alter existing chats or approve a proposal.
+Choose an approval level inline from the composer status bar or open **Settings → Approvals & Safety** to configure the current thread or future-thread defaults. Pause active work and resolve pending proposals before changing the current chat's mode; changing a default does not alter existing chats or approve a proposal.
 
 | Mode | Behavior |
 | --- | --- |
 | Full workspace autonomy | File and command proposals execute without per-action approval |
 | Balanced | Routine file edits proceed; all arbitrary shell, Python, and test commands require approval |
-| AI command review | The configured critic checks command scope. Unclear decisions and file edits go to you for approval. |
+| AI command review | The configured subagent model checks command scope. Unclear decisions and file edits go to you for approval. |
 | Review every change | Reads proceed; writes and commands require approval |
 
 File approvals show the exact current-to-proposed diff and reference the file version. Stale proposals are rejected. Unsaved editor buffers have renewable ownership leases; changes in another editor or chat trigger refresh/conflict handling. Abandoned leases expire after 45 seconds.
@@ -52,31 +52,30 @@ Commands start inside the selected workspace and validate direct path arguments.
 
 Each command starts independently. Set its working directory to a workspace-relative subfolder when needed.
 
-Open **Changes** beside Files to review current Git changes or separate recorded agent writes. Git changes include pre-existing work, manual edits, and shell effects. Select a recorded write to see its original diff and an explicit undo preview, then choose **Undo this write**. Pause active chats in that project first. Undo requires the file to still match the recorded result and have no dirty editor lease; it preserves Git staging and unrelated files. It restores one file's previous content or removes that one newly created file. Shell effects, old actions without snapshots, and uncertain operations have no automatic undo. See [changes and undo contracts](docs/api-contract.md) for limits and recovery.
+Open the docked right workspace drawer (**Uncommitted changes**, **Files**, or **Terminal**) from the top-right header to review current Git diffs alongside line-addition/deletion stats, edit files in Monaco, or inspect command output. Select a recorded write in **Uncommitted changes → Agent history** to see its original diff and an explicit undo preview, then choose **Undo this write**. Pause active chats in that project first. Undo requires the file to still match the recorded result and have no dirty editor lease; it preserves Git staging and unrelated files. It restores one file's previous content or removes that one newly created file. Shell effects, old actions without snapshots, and uncertain operations have no automatic undo. See [changes and undo contracts](docs/api-contract.md) for limits and recovery.
 
 ## Models, context, and test evidence
 
-**Settings → Test connection** checks the provider catalog and each configured role using small, bounded model requests. Results distinguish successful, failed, and unattempted checks. It uses your configured transport and account budgets without executing actions or exposing raw replies. A passing check establishes basic connectivity and reply-format compatibility, not task completion quality.
+**Settings → Models & API → Test connection** checks the provider catalog and configured `agent` (and distinct `subagent`, if set) models using small, bounded probes. Results distinguish successful, failed, and skipped checks. It uses your configured transport and account budgets without executing workspace actions or exposing raw replies. A passing check establishes basic connectivity and protocol compatibility, not task completion quality.
 
-**Debug mode** in Settings is off by default. Normal chat shows the user and architect conversation, actionable errors, approvals, and tests. Enable Debug to inspect internal coder/critic messages and tool traces. This preference is saved for the backend; already-open tabs refresh it when initialized or Settings is opened.
+**Debug mode** in **Settings → Advanced** is off by default. Normal chat renders clean Markdown prose alongside compact expandable inline `Run` / `Subagent` trace rows, actionable errors, approvals, and test reports. Enable Debug to expand internal subagent transcripts and full tool traces.
 
-Default roles are configurable in `.env`:
+Default models are configurable in `.env`:
 
-| Role | Default model |
-| --- | --- |
-| Architect | `gemini-3.5-pro` |
-| Coder | `gemini-3.5-flash-withtools` |
-| Critic | `gemini-3.5-pro` |
+| Role | Variable | Default model |
+| --- | --- | --- |
+| Primary agent | `AGENT_MODEL` | `gemini-3.5-pro` |
+| Subagent (optional) | `SUBAGENT_MODEL` | *(defaults to `AGENT_MODEL`)* |
 
 These are provisional model candidates, not live-verified IDs. Provider capabilities and limits remain unknown until checked. Connection tests use bounded requests and report supported response formats. Application token/rate budgets are conservative local settings, not claims about provider limits.
 
-To customize role guidance without editing code, create local UTF-8 text files and set `ARCHITECT_PROMPT_FILE`, `CODER_PROMPT_FILE`, or `CRITIC_PROMPT_FILE` in the checkout configuration file `.env`. Relative file values resolve from the checkout; explicit process environment paths retain launch-directory semantics. Each file must be nonempty and at most 32,000 bytes. Restart after edits. Guidance is appended to the role instructions; schema validation, approvals and file checks still apply. Prompt contents and filenames are excluded from frontend settings.
+To customize role guidance without editing code, create local UTF-8 text files and set `AGENT_PROMPT_FILE` or `SUBAGENT_PROMPT_FILE` in `.env` (legacy `ARCHITECT_PROMPT_FILE` / `CODER_PROMPT_FILE` fallbacks remain supported). Relative file values resolve from the checkout; explicit process environment paths retain launch-directory semantics. Each file must be nonempty and at most 32,000 bytes. Restart after edits. Guidance is appended to the role instructions; schema validation, approvals and file checks still apply. Prompt contents and filenames are excluded from frontend settings.
 
-The current implementation delegates to one coder at a time. Parallel coders/worktree integration remain a later extension.
+Subagent frames run sequentially in isolated contexts on top of the root agent stack (`explore` and `reviewer` are strictly read-only; `worker` can edit within its assigned `paths` and run commands in `Code` mode).
 
-Text Chat Completions carries JSON action replies. Only complete validated actions can execute; ordinary prose never executes. Model-written continuation summaries preserve original transcripts and reattach authoritative state separately. Conservative token estimates and a persistent account ledger coordinate requests across roles and chats; the scheduler reserves headroom for architect/critic work and counts compaction calls. Configure context, output, minute, and daily limits in `.env`. These budgets cover this backend database, not other clients using the same API account.
+Only complete validated tool calls or JSON action objects can execute; ordinary prose never executes. Model-written continuation summaries preserve original transcripts and reattach authoritative state separately. Conservative token estimates and a persistent account ledger coordinate requests across roles and chats; the scheduler reserves headroom for root agent/control turns and counts compaction calls. Configure context, output, minute, and daily limits in `.env`. These budgets cover this backend database, not other clients using the same API account.
 
-Structured tests use fresh JUnit XML. For example, ask the coder to run:
+Structured tests use fresh JUnit XML. For example, ask the agent to run:
 
 ```bash
 python3 -m pytest --junitxml=.react-harness-test-results.xml

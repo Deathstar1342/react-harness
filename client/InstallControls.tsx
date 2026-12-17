@@ -31,20 +31,23 @@ export function InstallHistory({chatId,selectedId}: {chatId?:string;selectedId?:
   </details>;
 }
 
-export function InstallSettingsControls() {
+export function InstallSettingsControls({hidden = false}: {hidden?: boolean} = {}) {
   const [settings,setSettings]=useState<InstallSettingsView|null>(null), [model,setModel]=useState(''), [models,setModels]=useState<string[]>([]), [error,setError]=useState(''), [busy,setBusy]=useState(false);
   const load=async()=>{const next=await request<InstallSettingsView>('/system-installs/settings');setSettings(next);setModel(next.reviewerModel);};
   useEffect(()=>{let active=true;void request<InstallSettingsView>('/system-installs/settings').then(next=>{if(active){setSettings(next);setModel(next.reviewerModel);}}).catch(e=>{if(active)setError(errorText(e));});return()=>{active=false;};},[]);
   const save=async(patch:object)=>{if(!settings||busy)return;setBusy(true);setError('');try{const next=await request<InstallSettingsView>('/system-installs/settings',{method:'PATCH',body:JSON.stringify({...patch,revision:settings.revision})});setSettings(next);setModel(next.reviewerModel);}catch(e){setError(errorText(e));}finally{setBusy(false);}};
-  return <section className="settings-section"><h3>System installs</h3>
+  return <section className={`settings-section ${hidden ? 'is-hidden' : ''}`.trim()}><h3>System installs</h3>
     <label>System install policy<select aria-label="System install policy" value={settings?.policy??'ask'} disabled={!settings||busy} onChange={e=>void save({policy:e.target.value})}><option value="ask">Ask every time</option><option value="auto">Auto-approve</option><option value="ai">AI review</option></select></label>
     <p className="field-help">Applies to the selected Linux install target. Workspace approval choices do not change it. Changes invalidate pending install decisions.</p>
-    <p role="status">{settings?.message??'Checking install target…'}{settings?.target&&` · ${settings.target.distribution} ${settings.target.release} (${settings.target.architecture})`}</p>
+    <p className="field-help" role="status">{settings?.message??'Checking install target…'}{settings?.target&&` · ${settings.target.distribution} ${settings.target.release} (${settings.target.architecture})`}</p>
     <label>Install reviewer model<input aria-label="Install reviewer model" list="install-review-models" value={model} disabled={busy||!settings} onChange={e=>setModel(e.target.value)}/></label>
     <datalist id="install-review-models">{models.map(value=><option key={value} value={value}/>)}</datalist>
-    <button className="text-button" disabled={busy||!settings||model===settings.reviewerModel} onClick={()=>void save({reviewerModel:model})}>Save reviewer model</button> <button className="text-button" onClick={()=>void request<{models:string[]}>('/models').then(data=>setModels(data.models)).catch(e=>setError(errorText(e)))}>Load model choices</button>
-    <p className="field-help">Initially copied from the critic default. This selection is separate from saved chat roles. Failed or inconclusive reviews ask you to decide.</p>
-    <button className="text-button" disabled={busy} onClick={()=>void load().catch(e=>setError(errorText(e)))}>Refresh environment</button>
+    <div className="settings-actions-row">
+      <button className="button small" disabled={busy||!settings||model===settings.reviewerModel} onClick={()=>void save({reviewerModel:model})}>Save reviewer model</button>
+      <button className="text-button" onClick={()=>void request<{models:string[]}>('/models').then(data=>setModels(data.models)).catch(e=>setError(errorText(e)))}>Load model choices</button>
+      <button className="text-button" disabled={busy} onClick={()=>void load().catch(e=>setError(errorText(e)))}>Refresh environment</button>
+    </div>
+    <p className="field-help">Initially copied from the subagent default. This selection is separate from saved chat models. Failed or inconclusive reviews ask you to decide.</p>
     {error&&<p role="alert" className="inline-error">{error}</p>}<InstallHistory/>
   </section>;
 }

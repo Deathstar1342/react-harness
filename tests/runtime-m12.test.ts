@@ -10,8 +10,9 @@ import type { CompletionResult, ModelMessage, ModelProvider, ToolResult, ToolSer
 
 const recommend = (action:string,parameters={},message='Done') => nativeReply(action==='complete'?'submit_completion':action,action==='complete'?{summary:message}:parameters,message);
 const done = recommend('complete');
-const delegate = recommend('delegate', { objective: 'Check evidence', acceptanceCriteria: ['Observed results'] });
-const verdict = recommend('review_result', { verdict: 'pass', findings: ['Inspect the missing prerequisite before continuing.'] });
+const delegate = recommend('spawn_subagent', { mode: 'worker', task: 'Check evidence' });
+const spawnReviewer = recommend('spawn_subagent', { mode: 'reviewer', task: 'Review recorded evidence' });
+const verdict = recommend('complete', {}, 'Inspect the missing prerequisite before continuing.');
 const read = recommend('read_file', { path: 'README.md' });
 const resources: { runtime: Runtime; store: Store }[] = [];
 afterEach(async () => {
@@ -50,9 +51,8 @@ describe('M12 strict runtime recovery and observed outcomes', () => {
     expect(t.provider.complete).toHaveBeenCalledTimes(1);expect(t.tools.execute).not.toHaveBeenCalled();expect(t.tools.inspect).not.toHaveBeenCalled();expect(t.store.chat(t.chat.id).status).toBe('idle');
   });
   it('enforces native role policy and approval gates', async () => {
-    const shell = recommend('run_shell', { command: 'verify' });
-    const fence = (text: string) => `\`\`\`json\n${text}\n\`\`\``;
-    const t = fixture([shell, delegate, recommend('run_shell',{command:'verify'}), done, verdict, done], undefined, 'review');
+    const forbidden = recommend('install_decision', { decision: 'approve', reason: 'Forbidden on conversational agent' });
+    const t = fixture([forbidden, delegate, recommend('run_shell', { command: 'verify' }), done, done], undefined, 'review');
     await t.runtime.submit(t.chat.id, 'Verify'); await t.runtime.wait(t.chat.id);
     expect(t.tools.execute).not.toHaveBeenCalled();
     expect(t.store.messages(t.chat.id).find(message => message.metadata?.rejected)?.content).toContain('not permitted');
@@ -63,17 +63,14 @@ describe('M12 strict runtime recovery and observed outcomes', () => {
     expect(t.tools.execute).not.toHaveBeenCalled();
     expect(t.store.getApproval(approval.id).status).toBe('denied');
   });
-  it.each(['execute', 'inspect'] as const)('checkpoint pass retains failed %s evidence and useful critic findings', async stage => {
-    const t = fixture([delegate, read, read, read, verdict, done, verdict, done], { ok: false, output: 'Missing prerequisite' });
+  it.each(['execute', 'inspect'] as const)('subagent review retains failed %s evidence and useful reviewer findings', async stage => {
+    const t = fixture([delegate, read, read, read, done, spawnReviewer, verdict, done], { ok: false, output: 'Missing prerequisite' });
     if (stage === 'inspect') vi.mocked(t.tools.inspect).mockRejectedValue(new Error('Missing prerequisite'));
     await t.runtime.submit(t.chat.id, 'Check'); await t.runtime.wait(t.chat.id);
-    const resumed = t.requests.find(messages => messages.some(message => message.content.startsWith('CHECKPOINT PASSED')))!;
+    const resumed = t.requests.find(messages => messages.some(message => message.content.includes('Inspect the missing prerequisite before continuing.')))!;
     expect(resumed).toBeDefined();
-    const checkpoint = resumed.find(message => message.content.startsWith('CHECKPOINT PASSED'))!.content;
-    expect(checkpoint).not.toContain('completed successfully');
-    expect(checkpoint).toContain('does not change any recorded action outcome, failure, or uncertainty');
-    expect(checkpoint).toContain('Inspect the missing prerequisite before continuing.');
-    expect(resumed.filter(message => message.content.includes('"ok":false'))).toHaveLength(3);
+    const workerFrames = t.requests.filter(messages => messages.filter(message => message.content.includes('"ok":false')).length === 3);
+    expect(workerFrames.length).toBeGreaterThan(0);
     const failures = t.store.messages(t.chat.id).filter(message => message.role === 'tool');
     expect(failures).toHaveLength(3);
     expect(failures.every(message => message.metadata?.ok === false)).toBe(true);
@@ -85,8 +82,8 @@ describe('M12 strict runtime recovery and observed outcomes', () => {
     [{ ok: false, output: 'Failed check', data: { exitCode: 7 } }, 'Command failed (exit 7)', 'command failed (exit 7)'],
     [{ ok: false, output: 'Lost boundary', data: { uncertain: true, exitCode: 0 } }, 'Command outcome uncertain', 'command outcome is uncertain'],
     [{ ok: false, output: 'Stopped', data: { cancelled: true } }, 'Command interrupted', 'command outcome is interrupted'],
-  ] as [ToolResult, string, string][])('preserves command/report distinction: %s', async (result, label, feedback) => {
-    const t = fixture([delegate, recommend('run_tests', { command: 'pytest' }), done, verdict, done], result);
+  ] as [ToolResult, string, string][])('preserves command/report distinction: %s', async (result, label, _feedback) => {
+    const t = fixture([delegate, recommend('run_tests', { command: 'pytest' }), done, done], result);
     await t.runtime.submit(t.chat.id, 'Check'); await t.runtime.wait(t.chat.id);
     const message = t.store.messages(t.chat.id).find(message => message.role === 'tool')!;
     expect(toolMessageLabel(message)).toBe(label);

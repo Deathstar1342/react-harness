@@ -33,7 +33,7 @@ async function fixture(){
   const restart=async()=>{for(const r of runtimes.splice(0))await r.close();store.close();store=new Store(path.join(root,'state.sqlite'));store.recover();};
   cleanup.push(async()=>{for(const r of runtimes)await r.close();store.close();await rm(root,{recursive:true,force:true});});
   const seed=(stage:'prepared'|'executing'|'done',result?:unknown)=>{
-    const state=nativeState<RunState>({frames:[{id:'coder-original',role:'coder',messages:[],repairs:0,pending:{id:randomUUID(),stage,action,...(result?{result:result as never}:{})}}],generation:2,steps:1,steering:[],planOnly:false});store.setState(`run:${chat.id}`,state);store.updateChat(chat.id,{status:'running'});return state;
+    const state=nativeState<RunState>({frames:[{id:'coder-original',role:'agent',messages:[],repairs:0,pending:{id:randomUUID(),stage,action,...(result?{result:result as never}:{})}}],generation:2,steps:1,steering:[],planOnly:false});store.setState(`run:${chat.id}`,state);store.updateChat(chat.id,{status:'running'});return state;
   };
   return {root,project,chat,config,tools,runtime,restart,seed,get store(){return store;},read:()=>recoveryView(store,chat.id)};
 }
@@ -153,7 +153,7 @@ describe('bounded read-only recovery projection, actual disk SQLite and Runtime'
 
   it('preserves a real Runtime proposal across reopen without dispatch and never mutates on observation',async()=>{
     const t=await fixture();t.store.updateChat(t.chat.id,{approvalMode:'review'});
-    const {runtime}=t.runtime([nativeReply('delegate',{objective:'Run a synthetic command',acceptanceCriteria:['Retain evidence']}),nativeReply(action.name,action.args)]);
+    const {runtime}=t.runtime([nativeReply(action.name,action.args)]);
     await runtime.submit(t.chat.id,'Original human assignment');await runtime.wait(t.chat.id);
     expect(t.store.approvals(t.chat.id).some(a=>a.status==='pending')).toBe(true);expect(t.tools.execute).not.toHaveBeenCalled();
     await t.restart();const before=logical(t.store),view=t.read();
@@ -163,14 +163,14 @@ describe('bounded read-only recovery projection, actual disk SQLite and Runtime'
   });
   it('retains lost modifying-dispatch uncertainty after disk restart and observation never retries it',async()=>{
     const t=await fixture();vi.mocked(t.tools.execute).mockRejectedValue(new Error('Lost reply after modifying dispatch'));
-    const {runtime}=t.runtime([nativeReply('delegate',{objective:'Run command',acceptanceCriteria:['Evidence']}),nativeReply(action.name,action.args)]);
+    const {runtime}=t.runtime([nativeReply(action.name,action.args)]);
     await runtime.submit(t.chat.id,'Run');await runtime.wait(t.chat.id);expect(t.tools.execute).toHaveBeenCalledTimes(1);
     await t.restart();const before=logical(t.store),view=t.read();
     expect(view.entries.some(e=>e.status==='uncertain'&&e.commandId&&e.evidence.length)).toBe(true);
     t.read();expect(logical(t.store)).toBe(before);expect(t.tools.execute).toHaveBeenCalledTimes(1);
   });
   it('keeps real completed command exit evidence and never leaks output/arguments/private frames',async()=>{
-    const t=await fixture();const {runtime}=t.runtime([nativeReply('delegate',{objective:'Run',acceptanceCriteria:['Evidence']}),nativeReply(action.name,action.args)]);
+    const t=await fixture();const {runtime}=t.runtime([nativeReply(action.name,action.args)]);
     await runtime.submit(t.chat.id,'Human private-assignment-sentinel');await runtime.wait(t.chat.id);await t.restart();
     const view=t.read(),entry=view.entries.find(e=>e.label==='run_shell');expect(entry?.status).toBe('completed');expect(entry?.evidence.length).toBeGreaterThan(0);
     const text=JSON.stringify(view);for(const secret of ['private-output-sentinel','synthetic modifying command','private-provider-sentinel','private-endpoint','private-assignment-sentinel','tool_calls','acceptanceEvidence'])expect(text).not.toContain(secret);
@@ -192,7 +192,7 @@ describe('bounded read-only recovery projection, actual disk SQLite and Runtime'
   });
   it('reads retained install recovery without expiry, helper calls or generic uncertainty clearing',async()=>{
     const t=await fixture(),fake=fakeHelper(),service=new InstallService(t.store,'critic',async()=>nativeReply('install_decision',{decision:'approve',reason:'Fixture'}),async()=>fake.helper);
-    const item=service.create(randomUUID(),t.chat.id,'install-frame','architect',0,{packages:[{name:'hello'}],reason:'Private install rationale'});
+    const item=service.create(randomUUID(),t.chat.id,'install-frame','agent',0,{packages:[{name:'hello'}],reason:'Private install rationale'});
     t.store.saveInstall({...item,state:'dispatching',expiresAt:Date.now()-1});await service.close();await t.restart();
     const restored=new InstallService(t.store,'critic',async()=>{throw new Error('No model');},async()=>{throw new Error('No helper');});
     const before=logical(t.store),view=t.read(),entry=view.entries.find(e=>e.installId===item.id);expect(entry?.status).toBe('uncertain');expect(entry?.destination).toBe('installs');expect(entry?.evidence.length).toBeGreaterThan(0);
@@ -251,19 +251,19 @@ describe('bounded read-only recovery projection, actual disk SQLite and Runtime'
   });
   it.each([{uncertain:true},{recoveryRequired:true},{cancelled:true},{timedOut:true},{shellReset:true},{exitCode:0},{state:'uncertain'}])('refuses contradictory recovered native non-dispatch result %j',async indicators=>{
     const t=await fixture(),call=nativeReply('read_file',{path:'fixture'}).toolCalls![0];
-    t.store.setState(`run:${t.chat.id}`,{planOnly:false,generation:0,steps:0,steering:[],frames:[{id:'exact-frame',role:'coder',repairs:0,messages:[{role:'assistant',content:'',tool_calls:[call]},{role:'tool',tool_call_id:call.id,content:JSON.stringify({ok:false,data:{status:'not_started',...indicators}})}]}]});
+    t.store.setState(`run:${t.chat.id}`,{planOnly:false,generation:0,steps:0,steering:[],frames:[{id:'exact-frame',role:'agent',repairs:0,messages:[{role:'assistant',content:'',tool_calls:[call]},{role:'tool',tool_call_id:call.id,content:JSON.stringify({ok:false,data:{status:'not_started',...indicators}})}]}]});
     expect(t.read().entries.find(e=>e.callId===call.id)?.status).toBe('uncertain');
   });
   it('cannot hide a conflicting duplicate native result behind an earlier not_started result',async()=>{
     const t=await fixture(),call=nativeReply('read_file',{path:'fixture'}).toolCalls![0];
-    t.store.setState(`run:${t.chat.id}`,{planOnly:false,generation:0,steps:0,steering:[],frames:[{id:'frame',role:'coder',repairs:0,messages:[{role:'assistant',content:'',tool_calls:[call]},...([{ok:false,data:{status:'not_started'}},{ok:true,data:{}}]).map(result=>({role:'tool',tool_call_id:call.id,content:JSON.stringify(result)}))]}]});
+    t.store.setState(`run:${t.chat.id}`,{planOnly:false,generation:0,steps:0,steering:[],frames:[{id:'frame',role:'agent',repairs:0,messages:[{role:'assistant',content:'',tool_calls:[call]},...([{ok:false,data:{status:'not_started'}},{ok:true,data:{}}]).map(result=>({role:'tool',tool_call_id:call.id,content:JSON.stringify(result)}))]}]});
     expect(t.read().entries.find(e=>e.callId===call.id)?.status).toBe('uncertain');
   });
   it('retains install uncertainty until an existing exact trusted reconciliation receipt, never a generic state edit',async()=>{
-    const t=await fixture(),fake=fakeHelper(),service=new InstallService(t.store,'critic',async()=>nativeReply('install_decision',{decision:'approve',reason:'Fixture'}),async()=>fake.helper);
+    const t=await fixture(),fake=fakeHelper(),service=new InstallService(t.store,'reviewer',async()=>nativeReply('install_decision',{decision:'approve',reason:'Fixture'}),async()=>fake.helper);
     service.update({policy:'auto',revision:service.settings().revision});
     const execute=fake.helper.execute.getMockImplementation()!;fake.helper.execute.mockImplementationOnce(async decision=>{await execute(decision);throw new Error('Lost install reply');});
-    const item=service.create(randomUUID(),t.chat.id,'exact-install-frame','architect',0,{packages:[{name:'hello'}],reason:'Fixture dependency'});
+    const item=service.create(randomUUID(),t.chat.id,'exact-install-frame','agent',0,{packages:[{name:'hello'}],reason:'Fixture dependency'});
     await service.advance(item.id,()=>true,new AbortController().signal);expect(t.read().entries.find(e=>e.installId===item.id)?.status).toBe('uncertain');
     const uncertain=t.store.install(item.id);t.store.saveInstall({...uncertain,state:'succeeded',recoveryRequired:false});expect(t.read().entries.find(e=>e.installId===item.id)?.status).toBe('uncertain');
     t.store.saveInstall({...uncertain,state:'pending',recoveryRequired:false});expect(t.read().entries.find(e=>e.installId===item.id)?.status).toBe('uncertain');

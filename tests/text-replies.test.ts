@@ -76,7 +76,7 @@ async function fixture(script: ResponseScript, approvalMode: 'autonomous' | 'rev
   const store = new Store(path.join(home, 'state.sqlite'));
   const config = readConfig({
     HARNESS_HOME: home, HARNESS_WORKSPACE_ROOT: path.join(base, 'managed'), STARK_BASE_URL: 'https://provider.invalid/v1',
-    STARK_API_KEY: 'synthetic-test-key', ARCHITECT_MODEL: 'text-model', CODER_MODEL: 'text-model', CRITIC_MODEL: 'text-model',
+    STARK_API_KEY: 'synthetic-test-key', AGENT_MODEL: 'text-model', SUBAGENT_MODEL: 'text-model',
   });
   const workspace = new WorkspaceTools();
   const actions = vi.spyOn(workspace, 'execute');
@@ -123,7 +123,7 @@ it('budgets each repair and executes the first complete, allowed action once', a
 
 it('stops after three malformed or role-forbidden replies without storing their content', async () => {
   const next = [
-    reply('run_shell',{command:'SYNTHETIC_DO_NOT_RUN'}),
+    reply('install_decision',{decision:'approve',reason:'SYNTHETIC_DO_NOT_RUN'}),
     'I can help. ' + reply('read_file',{path:'sample.txt'}),
     reply('read_file',{path:'sample.txt',unrecognized:true}),
   ];
@@ -151,11 +151,11 @@ it('does not repair a provider truncation or HTTP refusal', async () => {
   expect(refused.actions).not.toHaveBeenCalled();
 });
 
-it('reaches the existing human file approval gate from a coder text action', async () => {
+it('reaches the existing human file approval gate from a worker subagent text action', async () => {
   const t = await fixture(input => {
     const { role } = taskStateFromWire(input);
-    if (role === 'architect') return {text:reply('delegate',{objective:'Create safe.txt',acceptanceCriteria:['safe.txt exists'],paths:['safe.txt']})};
-    if (role === 'coder') return {text:reply('write_file',{path:'safe.txt',content:'controlled',baseHash:null})};
+    if (role === 'agent') return {text:reply('spawn_subagent',{mode:'worker',task:'Create safe.txt',paths:['safe.txt']})};
+    if (role === 'subagent') return {text:reply('write_file',{path:'safe.txt',content:'controlled',baseHash:null})};
     throw new Error('Unexpected fixture request');
   },'review');
   await t.submit('Create safe.txt in this project.');
@@ -169,11 +169,11 @@ it('reaches the existing human file approval gate from a coder text action', asy
   await expect(readFile(path.join(t.root,'safe.txt'))).rejects.toMatchObject({code:'ENOENT'});
 });
 
-it('repairs a critic reply that tries to leave the read-only review role', async () => {
+it('repairs a reviewer subagent reply that tries to leave the read-only review mode', async () => {
   const next = [
-    reply('review',{focus:'Assess the project evidence'}),
+    reply('spawn_subagent',{mode:'reviewer',task:'Assess the project evidence'}),
     reply('write_file',{path:'sample.txt',content:'forbidden',baseHash:null}),
-    reply('review_result',{verdict:'pass',findings:['Observed evidence remains unchanged.']}),
+    reply('submit_completion',{summary:'Observed evidence remains unchanged.'}),
     reply(null,{},'Review finished.'),
   ];
   const t = await fixture(() => ({text:next.shift()!}));
@@ -181,7 +181,7 @@ it('repairs a critic reply that tries to leave the read-only review role', async
   expect(t.requests).toHaveLength(4);
   expect(t.requests[2].messages.at(-1)?.content).toContain('previous response was rejected');
   expect(t.outcomes()).toEqual(['returned','malformed','returned','returned']);
-  expect(t.store.events(t.chat.id).some(event=>event.type==='review')).toBe(true);
+  expect(t.store.events(t.chat.id).some(event=>event.type==='subagent_completed')).toBe(true);
   expect(t.actions).not.toHaveBeenCalled();
   expect(await readFile(path.join(t.root,'sample.txt'),'utf8')).toBe('fixture observation');
 });
@@ -194,9 +194,9 @@ it('reports ordinary, JSON and streaming JSON checks without claiming native cap
   const result = await diagnostics.run();
   expect(result.checks.filter(check=>check.status!=='passed')).toEqual([]);
   expect(result.ok).toBe(true);
-  expect(result.checks.map(check=>check.evidence)).toEqual([undefined,'ordinary','json','streaming','ordinary','json','streaming','ordinary','json','streaming']);
-  expect(t.requests).toHaveLength(9);
-  expect(t.requests.filter(input=>input.stream)).toHaveLength(3);
+  expect(result.checks.map(check=>check.evidence)).toEqual([undefined,'ordinary','json','streaming']);
+  expect(t.requests).toHaveLength(3);
+  expect(t.requests.filter(input=>input.stream)).toHaveLength(1);
 });
 
 it('accepts only a valid advisory install decision and never repairs an invalid review', async () => {
@@ -301,14 +301,11 @@ it('compacts coder history before exceeding per-minute coder headroom, folds sum
       return { text: 'Summarized earlier coder turns without losing constraints.' };
     }
     const { role } = taskStateFromWire(input);
-    if (role === 'coder') {
+    if (role === 'subagent') {
       if (!input.messages[0].content.includes('Saved ported.ts')) {
         return { text: reply('write_file', { path: 'ported.ts', content: fileBody, baseHash: null }) };
       }
       return { text: reply('submit_completion', { summary: 'Ported module saved.' }) };
-    }
-    if (role === 'critic') {
-      return { text: reply('review_result', { verdict: 'pass', findings: [] }) };
     }
     return { text: reply('submit_completion', { summary: 'All done.' }, 'All done.') };
   });
@@ -320,8 +317,8 @@ it('compacts coder history before exceeding per-minute coder headroom, folds sum
   const store = new Store(path.join(home, 'state.sqlite'));
   const config = readConfig({
     HARNESS_HOME: home, HARNESS_WORKSPACE_ROOT: path.join(base, 'managed'), STARK_BASE_URL: 'https://provider.invalid/v1',
-    STARK_API_KEY: 'synthetic-test-key', ARCHITECT_MODEL: 'text-model', CODER_MODEL: 'text-model', CRITIC_MODEL: 'text-model',
-    CODER_INPUT_TOKEN_LIMIT: '1048576', ARCHITECT_INPUT_TOKEN_LIMIT: '1048576', CRITIC_INPUT_TOKEN_LIMIT: '1048576',
+    STARK_API_KEY: 'synthetic-test-key', AGENT_MODEL: 'text-model', SUBAGENT_MODEL: 'text-model',
+    SUBAGENT_INPUT_TOKEN_LIMIT: '1048576', AGENT_INPUT_TOKEN_LIMIT: '1048576',
     TOKENS_PER_MINUTE: '115000', MODEL_MAX_OUTPUT_TOKENS: '2048',
   });
   const workspace = new WorkspaceTools();
@@ -334,10 +331,11 @@ it('compacts coder history before exceeding per-minute coder headroom, folds sum
   const human = store.message(chat.id, 'user', 'Port the Python app to TypeScript.');
   const coderFrame: Frame = {
     id: 'coder-compact',
-    role: 'coder',
+    role: 'subagent',
+    subagentMode: 'worker',
     repairs: 0,
     objective: 'Port module',
-    assignment: { objective: 'Port module', acceptanceCriteria: ['ported.ts exists'], paths: ['ported.ts'] },
+    assignment: { objective: 'Port module', mode: 'worker', paths: ['ported.ts'] },
     scope: ['ported.ts'],
     messages: [
       { role: 'user', content: 'Bounded assignment: Port module' },
@@ -349,7 +347,7 @@ it('compacts coder history before exceeding per-minute coder headroom, folds sum
   };
   const architectFrame: Frame = {
     id: 'arch-root',
-    role: 'architect',
+    role: 'agent',
     repairs: 0,
     messages: [{ role: 'user', content: 'Port the Python app to TypeScript.' }],
   };
@@ -376,35 +374,23 @@ it('compacts coder history before exceeding per-minute coder headroom, folds sum
   expect(occurrences).toBe(1);
 });
 
-it('ignores newly created directories in fs.watch and preserves resumable coder continuation after a provider error', async () => {
+it('ignores newly created directories in fs.watch and preserves resumable subagent continuation after a provider error', async () => {
   let failCoder = false;
   const { provider } = textProvider(input => {
     const state = taskStateFromWire(input);
-    if (state.role === 'architect') {
-      const content = input.messages[0].content;
-      if (!content.includes('Proposed file is currently absent')) {
-        return { text: reply('inspect_new_plan_path', { path: 'src/model.ts' }) };
-      }
+    if (state.role === 'agent') {
       if (state.plan.steps === 0) {
-        const match = content.match(/"callId":\s*"([^"]+)"/);
         return {
           text: reply('set_plan', {
             phases: [{ id: 'p1', title: 'Port', steps: [{ id: 's1', title: 'Write model', status: 'pending' }] }],
-            admission: [{
-              phaseId: 'p1',
-              stepId: 's1',
-              sources: [],
-              newFiles: [{ path: 'src/model.ts', callId: match![1] }],
-              checks: [{ method: 'inspection', target: 'src/model.ts', expected: 'Model types exported' }],
-            }],
           }),
         };
       }
       if (state.readiness.remainingSteps > 0) {
         return {
-          text: reply('delegate', {
-            objective: 'Create src/model.ts',
-            acceptanceCriteria: ['src/model.ts exists'],
+          text: reply('spawn_subagent', {
+            mode: 'worker',
+            task: 'Create src/model.ts',
             paths: ['src/model.ts'],
             planStep: { planId: state.plan.id, planVersion: state.plan.version, phaseId: 'p1', stepId: 's1' },
           }),
@@ -412,8 +398,7 @@ it('ignores newly created directories in fs.watch and preserves resumable coder 
       }
       return { text: reply(null, {}, 'Port complete.') };
     }
-    const role = state.role;
-    if (role === 'coder') {
+    if (state.role === 'subagent') {
       if (failCoder) {
         failCoder = false;
         return new Response(null, { status: 503 });
@@ -428,7 +413,7 @@ it('ignores newly created directories in fs.watch and preserves resumable coder 
       }
       return { text: reply('submit_completion', { summary: 'Created and verified src/model.ts' }) };
     }
-    return { text: reply('review_result', { verdict: 'pass', findings: [] }) };
+    throw new Error('Unexpected role');
   });
 
   const base = await mkdtemp(path.join(tmpdir(), 'text-watch-resume-'));
@@ -438,7 +423,7 @@ it('ignores newly created directories in fs.watch and preserves resumable coder 
   const store = new Store(path.join(home, 'state.sqlite'));
   const config = readConfig({
     HARNESS_HOME: home, HARNESS_WORKSPACE_ROOT: path.join(base, 'managed'), STARK_BASE_URL: 'https://provider.invalid/v1',
-    STARK_API_KEY: 'synthetic-test-key', ARCHITECT_MODEL: 'text-model', CODER_MODEL: 'text-model', CRITIC_MODEL: 'text-model',
+    STARK_API_KEY: 'synthetic-test-key', AGENT_MODEL: 'text-model', SUBAGENT_MODEL: 'text-model',
   });
   const tools = new WorkspaceTools();
   const hooks = createManagedHooks(provider, store, config, { textJSON: true });

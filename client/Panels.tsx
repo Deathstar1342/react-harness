@@ -32,7 +32,7 @@ export function PlanPanel({ plan, events = [], goal, chatId, refresh }: { plan: 
   return <div className="plan-body">
     {goal && <GoalDetails goal={goal} chatId={chatId} refresh={refresh}/>}
     <p className="muted">{steps.filter(step=>step.status === 'done').length} / {steps.length} steps{plan.version ? ` · Revision ${plan.version}` : ''}</p>
-    {!steps.length && <p>No plan yet. Ask the architect to plan your task.</p>}
+    {!steps.length && <p>No plan yet. Ask the agent to plan your task.</p>}
     {(plan.version ?? 0)>1 && <p className="muted">Scope revisions reset current progress. Earlier evidence stays in progress history.</p>}
     {plan.phases.map(phase=><section key={phase.id}>
       <h3>{phase.title} <span className="muted">{phase.steps.filter(s=>s.status==='done').length}/{phase.steps.length}</span></h3>

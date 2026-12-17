@@ -45,7 +45,10 @@ function observeCheckpointCatalog(store:Store){
  const journals=metadata.journals.map(entry=>({...entry,journal:loadCheckpointJournal(store,entry.journal)}));return {records,journals};
 }
 export const checkpointCatalog=(store:Store)=>observeCheckpointCatalog(store);
-const roleModels=z.strictObject({architect:z.string().max(200),coder:z.string().max(200),critic:z.string().max(200)});
+const roleModels=z.union([
+  z.strictObject({agent:z.string().max(200),subagent:z.string().max(200)}),
+  z.strictObject({architect:z.string().max(200),coder:z.string().max(200),critic:z.string().max(200)}),
+]);
 const chatSchema=z.strictObject({id:uuid,projectId:uuid,title:z.string().max(200),status:z.enum(['idle','running','awaiting_approval','paused','interrupted','error']),approvalMode:z.enum(['autonomous','balanced','review','ai']),mode:z.enum(['plan','execute']).optional(),modeVersion:integer.optional(),createdAt:date,updatedAt:date,models:roleModels.optional()});
 /** Exact context bytes are hashed, never returned. Missing optional rows are explicit nulls in the fingerprint. */
 function observeCheckpointContext(store:Store,projectId:string,chatId?:string){

@@ -6,7 +6,7 @@ import { TerminalPanel } from '../client/TerminalPanel';
 import { commandLabel, consoleText, terminalHistory } from '../client/terminal';
 import type { ChatDetail, CommandEvent, RunEvent } from '../shared/types';
 
-const command=(id:string,status:CommandEvent['status']='running',extra:Partial<CommandEvent>={}):CommandEvent=>({commandId:id,agentId:'agent',sessionId:'shell',role:'coder',action:{name:'run_shell',args:{command:`echo ${id}`}},status,...extra});
+const command=(id:string,status:CommandEvent['status']='running',extra:Partial<CommandEvent>={}):CommandEvent=>({commandId:id,agentId:'agent',sessionId:'shell',role:'agent',action:{name:'run_shell',args:{command:`echo ${id}`}},status,...extra});
 const event=(id:number,type:string,data:unknown,chatId='chat'):RunEvent=>({id,type,data,chatId,createdAt:''});
 const output=(id:number,commandId:string,text:string)=>event(id,'tool_output',{commandId,agentId:'agent',sessionId:'shell',output:text});
 const detail=(events:RunEvent[],extras:Partial<ChatDetail>={}):ChatDetail=>({chat:{id:'chat',projectId:'p',title:'Chat',status:'idle',approvalMode:'autonomous',createdAt:'',updatedAt:''},messages:[],approvals:[],plan:{phases:[]},tests:[],events,...extras});

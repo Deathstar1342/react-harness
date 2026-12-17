@@ -16,16 +16,16 @@ describe('focused chat and settings', () => {
     expect(html).toContain('role="switch" aria-checked="false"');
     expect(html).not.toMatch(/<(?:input|select|button)[^>]*(?:streaming|JSON mode)/i);
     expect(html).not.toContain('JSON mode');
-    expect(html).toContain('up to 15 small requests');expect(html).toContain('up to 3 minutes');
+    expect(html).toContain('up to 10 small requests');expect(html).toContain('up to 3 minutes');
     expect(html).toContain('aria-label="Replacement API key" type="password"');
     expect(html).toContain('Leave blank to keep the current key');
     expect(html).toContain('Model changes apply to new chats only');
-    for (const role of ['architect','coder','critic']) expect(html).toContain(`aria-label="${role} default model" list="provider-model-catalog"`);
+    for (const role of ['agent','subagent']) expect(html).toContain(`aria-label="${role} default model" list="provider-model-catalog"`);
   });
-  it('shows user/architect/system and failed tools by default while preserving every message in Debug', () => {
-    const messages: Message[] = ['user', 'architect', 'coder', 'critic', 'tool', 'system'].map((role, index) => ({ id: String(index), role: role as Message['role'], content: `${role} content`, chatId: 'c', createdAt: '' }));
+  it('shows user/agent/system and failed tools by default while preserving every message in Debug', () => {
+    const messages: Message[] = ['user', 'agent', 'subagent', 'tool', 'system'].map((role, index) => ({ id: String(index), role: role as Message['role'], content: `${role} content`, chatId: 'c', createdAt: '' }));
     messages.push({ id: 'failure', role: 'tool', chatId: 'c', content: 'Permission denied', createdAt: '', metadata: { ok: false } });
-    expect(visibleMessages(messages, false).map(message => message.role)).toEqual(['user', 'architect', 'system', 'tool']);
+    expect(visibleMessages(messages, false).map(message => message.role)).toEqual(['user', 'agent', 'system', 'tool']);
     expect(visibleMessages(messages, false).at(-1)?.content).toBe('Permission denied');
     expect(visibleMessages(messages, true)).toEqual(messages);
   });
@@ -67,14 +67,14 @@ describe('focused chat and settings', () => {
     expect(approval).toContain('Approve'); expect(approval).toContain('Deny'); expect(approval).toContain('version'); expect(approval).toContain('-old');
   });
   it('renders explicit per-role not-checked results with escaped diagnostic text', () => {
-    const report: ConnectionReport = { ok: false, completedAt: '', checks: [{ target: 'catalog', status: 'failed', message: 'Catalog <error>' }, { target: 'coder', status: 'skipped', message: 'Reply test not sent.' }] };
+    const report: ConnectionReport = { ok: false, completedAt: '', checks: [{ target: 'catalog', status: 'failed', message: 'Catalog <error>' }, { target: 'subagent', status: 'skipped', message: 'Reply test not sent.' }] };
     const html = renderToStaticMarkup(createElement(ConnectionResults, { report }));
     expect(html).toContain('did not all pass'); expect(html).toContain('not checked'); expect(html).toContain('&lt;error&gt;');
   });
   it('keeps ordinary, native and streaming evidence visibly distinct',()=>{
-    const report:ConnectionReport={ok:false,completedAt:'',checks:[{target:'coder',evidence:'ordinary',status:'passed',message:'Ordinary reply observed'},{target:'coder',evidence:'native',status:'failed',message:'Native call failed'},{target:'coder',evidence:'streaming',status:'skipped',message:'Not attempted'}]};
+    const report:ConnectionReport={ok:false,completedAt:'',checks:[{target:'agent',evidence:'ordinary',status:'passed',message:'Ordinary reply observed'},{target:'agent',evidence:'native',status:'failed',message:'Native call failed'},{target:'agent',evidence:'streaming',status:'skipped',message:'Not attempted'}]};
     const html=renderToStaticMarkup(createElement(ConnectionResults,{report}));
-    for(const label of ['coder · ordinary · passed','coder · native · failed','coder · streaming · not checked'])expect(html).toContain(label);
+    for(const label of ['agent · ordinary · passed','agent · native · failed','agent · streaming · not checked'])expect(html).toContain(label);
   });
   it('uses disjoint preference and current-chat mutation endpoints and surfaces rejected writes', async () => {
     const fetcher = vi.fn().mockImplementation(async () => new Response('{}'));

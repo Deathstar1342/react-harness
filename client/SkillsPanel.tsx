@@ -50,7 +50,7 @@ export function SkillsPanel({chatId,projectId,planOnly,onClose,onChange,onDirty}
       {view?.selection.entries.map(entry=><div key={`${entry.scope}/${entry.name}`}>{entry.scope}/{entry.name} · {entry.revision?.slice(0,12)} <button disabled={busy} onClick={()=>void act(()=>post(`${endpoint}/deselect`,{scope:entry.scope,name:entry.name,selectionRevision:view.selection.revision}))}>Deselect</button></div>)}
       <h3>Drafts</h3>
       {view?.drafts.map(d=><button key={d.name} disabled={busy||allDirty} onClick={()=>void act(()=>chooseDraft(d))}>{d.name} · revision {d.revision}</button>)}
-      <p className="muted">Ask the architect to “turn this completed work into a skill”, or draft one below.</p>
+      <p className="muted">Ask the agent to “turn this completed work into a skill”, or draft one below.</p>
     </section><section aria-label="Skill editor">
       {!content&&<form onSubmit={e=>{e.preventDefault();void act(async()=>{
         const existing=view?.drafts.find(d=>d.name===name);

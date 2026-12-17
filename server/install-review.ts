@@ -27,7 +27,7 @@ export async function reviewInstall(complete: NonNullable<RuntimeHooks['complete
     if (controller.signal.aborted) listener();
   });
   try {
-    const result = await Promise.race([complete('critic', { model, messages, tools:publishedTools('install_reviewer'), toolChoice:'required', maxTokens: 1024, noRetry: true, signal: controller.signal }), cancelled]);
+    const result = await Promise.race([complete('subagent', { model, messages, tools:publishedTools('install_reviewer'), toolChoice:'required', maxTokens: 1024, noRetry: true, signal: controller.signal }), cancelled]);
     controller.signal.throwIfAborted();
     const calls=validateNativeCalls(result.toolCalls);
     if (result.finishReason !== 'tool_calls' || result.text.length > 2000 || calls.length!==1 || calls[0].function.name!=='install_decision') throw new Error();

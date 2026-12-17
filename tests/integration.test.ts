@@ -39,19 +39,20 @@ async function fakeStark(responses: CompletionResult[]) {
   return {baseUrl:`http://127.0.0.1:${(server.address() as {port:number}).port}/v1`,requests};
 }
 describe('real HTTP provider + runtime + workspace integration',()=> {
-  it('streams through architect/coder/critic, resumes persisted approval, and preserves the exact file diff',async()=> {
+  it('streams through agent and subagents, resumes persisted approval, and preserves the exact file diff',async()=> {
     const root = await mkdtemp(path.join(tmpdir(),'harness-integration-'));roots.push(root);
     const oldContent='Original label\n';const newContent='Updated label\n';
     const hash=createHash('sha256').update(oldContent).digest('hex');
     const fake=await fakeStark([
-      action('delegate',{objective:'Update label',acceptanceCriteria:['Only change label.txt'],paths:['label.txt']}),
+      action('spawn_subagent',{mode:'worker',task:'Update label',paths:['label.txt']}),
       action('read_file',{path:'label.txt'}),
       action('write_file',{path:'label.txt',content:newContent,baseHash:hash}),
       action('read_file',{path:'label.txt'}),
       action('write_file',{path:'label.txt',content:newContent,baseHash:hash}),
       final('Updated label.txt.'),
+      action('spawn_subagent',{mode:'reviewer',task:'Verify label.txt',paths:['label.txt']}),
       action('read_file',{path:'label.txt'}),
-      action('review_result',{verdict:'pass',findings:['The actual file matches the requested label.']}),
+      final('The actual file matches the requested label.'),
       final('The label is updated and independently reviewed.'),
     ]);
     const config=readConfig({STARK_BASE_URL:fake.baseUrl,STARK_API_KEY:'test-only-provider-key',HARNESS_DATA_DIR:path.join(root,'state')});

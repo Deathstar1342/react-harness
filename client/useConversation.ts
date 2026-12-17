@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatDetail } from "../shared/types";
 import { ApiError, errorText, eventText, id, latestEventId, request } from "./api";
 
+let activeServerBuildId: string | null = null;
+
 export function useConversation(chatId: string, onChange: () => void) {
   const [detail, setDetail] = useState<ChatDetail | null>(null);
   const [error, setError] = useState("");
@@ -94,6 +96,21 @@ export function useConversation(chatId: string, onChange: () => void) {
           if (!disposed && !removed) { setConnection("reconnecting");void refresh(); }
         };
         source.addEventListener('chat_removed',()=>{if(!disposed && !removed) markRemoved();});
+        source.addEventListener('server_instance', (event: Event) => {
+          if (disposed || !(event instanceof MessageEvent)) return;
+          try {
+            const parsed = JSON.parse(String(event.data)) as { buildId?: unknown };
+            if (typeof parsed?.buildId !== 'string' || !parsed.buildId) return;
+            if (activeServerBuildId === null) {
+              activeServerBuildId = parsed.buildId;
+            } else if (activeServerBuildId !== parsed.buildId && typeof window !== 'undefined') {
+              activeServerBuildId = parsed.buildId;
+              window.location.reload();
+            }
+          } catch {
+            /* Ignore malformed server_instance metadata. */
+          }
+        });
         for (const type of [
           "message",
           "status",
@@ -109,6 +126,8 @@ export function useConversation(chatId: string, onChange: () => void) {
           "tests",
           "file_changed",
           "steering",
+          "subagent_spawned",
+          "subagent_completed",
           "review",
           "delegation",
           "usage",

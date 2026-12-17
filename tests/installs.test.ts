@@ -23,7 +23,7 @@ describe('independent system install decisions',()=>{
   });
   it('defaults independently to Ask, persists reviewer once, requires one exact human decision',async()=>{
     const t=fixture(),item=t.create();
-    expect(t.service.settings()).toMatchObject({policy:'ask',reviewerModel:'initial-critic'});
+    expect(t.service.settings()).toMatchObject({policy:'ask',reviewerModel:'initial-reviewer'});
     expect(await t.advance(item.id)).toBeNull();expect(t.helper.execute).not.toHaveBeenCalled();
     expect(t.store.getApproval(item.id).install?.preview?.packages[0].version).toBe('1.0');
     t.service.decide(item.id,'approve',()=>true);
@@ -31,14 +31,14 @@ describe('independent system install decisions',()=>{
     expect(await t.advance(item.id)).toMatchObject({ok:true});
     await t.advance(item.id);expect(t.helper.execute).toHaveBeenCalledTimes(1);
     const newer=new InstallService(t.store,'changed-default',t.complete,async()=>t.helper);
-    expect(newer.settings().reviewerModel).toBe('initial-critic');await newer.close();
+    expect(newer.settings().reviewerModel).toBe('initial-reviewer');await newer.close();
   });
   it.each(['auto','ai'] as const)('%s installs only supported concrete evidence and records source',async value=>{
     const t=fixture();policy(t,value);const item=t.create('Needed for compilation');
     expect(await t.advance(item.id)).toMatchObject({ok:true});
     expect(t.store.install(item.id).decision?.source).toBe(value);
     expect(t.helper.execute).toHaveBeenCalledTimes(1);
-    if(value==='ai')expect(t.complete.mock.calls[0]).toMatchObject(['critic',{model:'initial-critic',maxTokens:1024}]);
+    if(value==='ai')expect(t.complete.mock.calls[0]).toMatchObject(['subagent',{model:'initial-reviewer',maxTokens:1024}]);
   });
   it('review rejection is bounded evidence and never runs helper authorization',async()=>{
     const t=fixture({review:'{"decision":"reject","reason":"No concrete need"}'});policy(t,'ai');
@@ -66,9 +66,9 @@ describe('independent system install decisions',()=>{
     expect(JSON.stringify(t.service.history())).not.toContain('decisionNonce');
   });
   it.each([{packages:[{name:'--help'}],reason:'x'},{packages:[{name:'hello',options:'-y'}],reason:'x'},{packages:[{name:'hello'}],reason:'x',command:'sudo'}, {packages:[{name:'hello'},{name:'hello'}],reason:'x'}])('rejects action injection before helper calls',value=>{expect(packageRecommendation.safeParse(value).success).toBe(false);});
-  it.each(['ask','auto','ai'] as const)('plan and critic forbid installation under %s',async value=>{
+  it.each(['ask','auto','ai'] as const)('plan and read-only subagent forbid installation under %s',async value=>{
     const t=fixture();policy(t,value);t.store.updateChat(t.chat.id,{mode:'plan'});expect(()=>t.create()).toThrow();
-    t.store.updateChat(t.chat.id,{mode:'execute'});expect(()=>t.service.create(randomUUID(),t.chat.id,'frame','critic',0,{packages:[{name:'hello'}],reason:'x'})).toThrow();
+    t.store.updateChat(t.chat.id,{mode:'execute'});expect(()=>t.service.create(randomUUID(),t.chat.id,'frame','subagent',0,{packages:[{name:'hello'}],reason:'x'},'reviewer')).toThrow();
     expect(t.helper.prepare).not.toHaveBeenCalled();
   });
   it.each(['policy','model','cancel','mode','generation','expiry','target'] as const)('invalidates %s during helper authorization before final dispatch',async change=>{
@@ -131,7 +131,7 @@ describe('independent system install decisions',()=>{
     await t.advance(item.id);expect(t.store.install(item.id)).toMatchObject({state:'uncertain',recoveryRequired:true});
     expect(()=>t.store.deleteChat(t.chat.id)).toThrow();await t.service.close();
     const restarted=new InstallService(t.store,'other',t.complete,async()=>t.helper);
-    expect(()=>restarted.create(randomUUID(),t.chat.id,'f','architect',0,item.recommendation)).toThrow();
+    expect(()=>restarted.create(randomUUID(),t.chat.id,'f','agent',0,item.recommendation)).toThrow();
     await restarted.recover(item.id,false);expect(t.store.install(item.id).recoveryRequired).toBe(true);
     await restarted.recover(item.id,true);expect(t.store.install(item.id)).toMatchObject({state:'uncertain',recoveryRequired:false});
     t.store.deleteProject(t.project.id);expect(restarted.history().items[0].id).toBe(item.id);expect(t.helper.execute).toHaveBeenCalledTimes(1);await restarted.close();

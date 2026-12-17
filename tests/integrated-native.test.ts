@@ -1,7 +1,7 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {mkdir,writeFile,readFile} from 'node:fs/promises';
 import path from 'node:path';
-import {orchestrationFixture,call,complete,pass,stateOf,type Reply} from './orchestration-fixture.js';
+import {orchestrationFixture,call,complete,stateOf,type Reply} from './orchestration-fixture.js';
 import {goalOf} from '../server/goals.js';
 import {Store} from '../server/store.js';
 import {Runtime} from '../server/runtime.js';
@@ -25,10 +25,9 @@ async function fixture(phases=1) {
   return t;
 }
 type Fixture=Awaited<ReturnType<typeof fixture>>;
-const inspect=(phase=1)=>call('read_file',{path:`src/phase-${phase}.txt`});
 const ask=()=>call('ask_user',{question:'Inspect the retained evidence.'});
-const delegate=(t:Fixture,phase=1):Reply=>input=>{const goal=stateOf(input).goal;return t.delegate(phase,{paths:[`src/phase-${phase}.txt`],goal:{goalId:goal.id,goalRevision:goal.revision,criterionIds:goal.criteria.map((c:{id:string})=>c.id)}});};
-const finish:Reply=input=>{const {goal,plan,modeVersion}=stateOf(input);return call('request_goal_completion',{goalId:goal.id,goalRevision:goal.revision,planId:plan.id,planVersion:plan.version,modeVersion,reviewEventIds:goal.reviews.map((r:{eventId:number})=>r.eventId)});};
+const delegate=(t:Fixture,phase=1):Reply=>()=>t.delegate(phase,{paths:[`src/phase-${phase}.txt`]});
+const finish:Reply=()=>complete();
 const goal=(t:Fixture)=>goalOf(t.store,t.chat.id)!;
 async function restart(t:Fixture) {
   await t.runtime.close();const before=t.requests.length,budget=structuredClone(goal(t).budget),selection=t.runtime.skills.selection(t.chat.id);
@@ -46,7 +45,7 @@ it('integrates eight phases, explicit plan execution, selected project/personal 
   for(let phase=1;phase<=8;phase++) {
     const file=await t.tools.read(t.root,`src/phase-${phase}.txt`);
     if(phase===1)t.replies.push(delegate(t,phase)); // Newly discovered scoped guidance discards the first proposal.
-    t.replies.push(delegate(t,phase),call('write_file',{path:file.path,baseHash:file.hash,content:`Delivered ${phase}`}),complete(),inspect(phase),pass());
+    t.replies.push(delegate(t,phase),call('write_file',{path:file.path,baseHash:file.hash,content:`Delivered ${phase}`}),complete());
     if(phase===2)t.replies.push(finish,input=>{expect(stateOf(input).readiness.remainingSteps).toBe(6);expect(stateOf(input).goal.status).toBe('running');return {text:'Premature prose completion cannot finish the goal.',finishReason:'stop'};});
   }
   t.replies.push(finish);
@@ -57,7 +56,7 @@ it('integrates eight phases, explicit plan execution, selected project/personal 
     expect(await readFile(path.join(t.root,`src/phase-${phase}.txt`),'utf8')).toBe(`Original ${phase}`);
     const turns=goal(t).budget.turns;await t.runtime.decide(approval.id,'approve');expect(goal(t).budget.turns).toBeGreaterThanOrEqual(turns);
   }
-  await t.runtime.wait(t.chat.id);expect(goal(t).status).toBe('completed');expect(goal(t).reviews).toHaveLength(8);expect(t.replies).toHaveLength(0);
+  await t.runtime.wait(t.chat.id);expect(goal(t).status).toBe('completed');expect(t.store.events(t.chat.id).filter(e=>e.type==='subagent_completed')).toHaveLength(8);expect(t.replies).toHaveLength(0);
   expect(t.executed.filter(action=>action.name==='write_file')).toHaveLength(8);
   for(let phase=1;phase<=8;phase++)expect(await readFile(path.join(t.root,`src/phase-${phase}.txt`),'utf8')).toBe(`Delivered ${phase}`);
   expect(t.store.events(t.chat.id).filter(e=>e.type==='goal_completed')).toHaveLength(1);

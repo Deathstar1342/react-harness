@@ -9,7 +9,7 @@ export const INSPECTOR_LIMITS={page:50,rowBytes:8192,pageBytes:524288,summaryRow
 const id=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/),integer=z.number().int().nonnegative().safe(),time=z.string().datetime();
 const usage=z.object({inputTokens:integer,outputTokens:integer}).strict();
 const step=z.object({planId:id,planVersion:integer,phaseId:id,stepId:id}).strict();
-export const inspectorSchema=z.object({id,projectId:id,chatId:id,runId:id,taskId:id,generation:integer,ordinal:integer,role:z.enum(['architect','coder','critic']),model:z.string().min(1).max(1024),purpose:z.enum(['conversation','compaction']),humanMessageIds:z.array(id).max(8),referencesOmitted:z.boolean(),planStep:step.optional(),callIds:z.array(id).max(16),eventIds:z.array(integer).max(8),startedAt:time,endedAt:time.nullable(),elapsedMs:z.number().finite().nonnegative().max(86400000).nullable(),stage:z.enum(['queued','invoked','response']),attempts:integer.max(3),outcome:z.enum(['pending','returned','cancelled','refusal','truncated','timeout','http','transport','malformed','failed']),usage:usage.nullable(),usageSource:z.enum(['adapter','result']).nullable(),usageState:z.enum(['unknown','reported','incomplete','conflicted']),observations:integer.max(32),overflow:z.boolean()}).strict();
+export const inspectorSchema=z.object({id,projectId:id,chatId:id,runId:id,taskId:id,generation:integer,ordinal:integer,role:z.enum(['agent','subagent','architect','coder','critic']),model:z.string().min(1).max(1024),purpose:z.enum(['conversation','compaction']),humanMessageIds:z.array(id).max(8),referencesOmitted:z.boolean(),planStep:step.optional(),callIds:z.array(id).max(16),eventIds:z.array(integer).max(8),startedAt:time,endedAt:time.nullable(),elapsedMs:z.number().finite().nonnegative().max(86400000).nullable(),stage:z.enum(['queued','invoked','response']),attempts:integer.max(3),outcome:z.enum(['pending','returned','cancelled','refusal','truncated','timeout','http','transport','malformed','failed']),usage:usage.nullable(),usageSource:z.enum(['adapter','result']).nullable(),usageState:z.enum(['unknown','reported','incomplete','conflicted']),observations:integer.max(32),overflow:z.boolean()}).strict();
 export function parseInspector(raw:unknown):InspectorRequest|null {
  if(typeof raw!=='string'||Buffer.byteLength(raw)>INSPECTOR_LIMITS.rowBytes)return null;
  try{const v=inspectorSchema.parse(parseNativeJSON(raw,INSPECTOR_LIMITS.rowBytes));
@@ -17,7 +17,8 @@ export function parseInspector(raw:unknown):InspectorRequest|null {
  if(new Set(v.humanMessageIds).size!==v.humanMessageIds.length||new Set(v.callIds).size!==v.callIds.length||new Set(v.eventIds).size!==v.eventIds.length||!!v.usage!==!!v.usageSource)return null;
  if(!terminal&&(v.endedAt!==null||v.elapsedMs!==null||v.stage==='response')||terminal&&v.endedAt===null||v.stage==='queued'&&v.attempts!==0||v.outcome==='returned'&&v.stage!=='response')return null;
  if(v.usageState==='reported'&&(!v.usage||v.outcome!=='returned'||v.stage!=='response'||v.overflow||v.attempts>1)||v.usageState==='incomplete'&&!v.usage||v.usageState==='unknown'&&v.usage&&terminal||v.overflow&&v.usageState!=='conflicted'||terminal&&v.attempts>1&&v.usageState!=='conflicted')return null;
- return v;
+ const role: AgentRole = v.role === 'agent' || v.role === 'architect' ? 'agent' : 'subagent';
+ return { ...v, role };
  }catch{return null;}
 }
 export interface InspectorBinding {chatId:string;projectId:string;runId:string;taskId:string;generation:number;ordinal:number;role:AgentRole;humanMessageIds:string[];planStep?:PlanStepRef;purpose?:'conversation'|'compaction'}

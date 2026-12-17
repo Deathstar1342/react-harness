@@ -6,6 +6,7 @@ import {inspectorView} from './inspector.js';
 import Fastify from 'fastify';
 import staticFiles from '@fastify/static';
 import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
 import { existsSync, watch, type FSWatcher } from 'node:fs';
 import { mkdir, realpath, readdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -36,6 +37,12 @@ import {recoveryView} from './recovery.js';
 
 const queueRoutes=new Set(['/api/projects/:id/queue','/api/projects/:id/queue/start','/api/projects/:id/queue/cancel-active']);
 const approvalMode = z.enum(['autonomous','balanced','review','ai']);
+const chatMode = z.enum(['plan','execute']);
+const modelIdField = z.string().trim().min(1).max(200).refine(v => !/[\r\n\0]/.test(v), 'Invalid model identifier');
+const chatModelsPatch = z.object({
+  agent: modelIdField.optional(),
+  subagent: z.string().trim().max(200).refine(v => !/[\r\n\0]/.test(v), 'Invalid model identifier').optional(),
+}).strict();
 export interface AppOptions { localWeb?:boolean; config: Config; provider: ModelProvider; tools: ToolService; hooks: RuntimeHooks; store?: Store; staticRoot?: string; providerSettingsFile?: ProviderSettingsFile; lifecycle?:{identity:BackendLifecycle;close:()=>Promise<void>}; packageHelper?:()=>Promise<InstallHelper>; transportAuth?:TransportAuth }
 export async function createApp(options: AppOptions) {
   const {config,provider,tools,hooks} = options;
@@ -46,7 +53,7 @@ export async function createApp(options: AppOptions) {
   store.initializeModels(config.models);
   store.recover();
   const managedComplete=hooks.complete ?? createManagedHooks(provider,store,config).complete!;
-  const installs=new InstallService(store,config.models.critic,managedComplete,options.packageHelper);
+  const installs=new InstallService(store,config.models.subagent,managedComplete,options.packageHelper);
   const runtime = new Runtime(store,provider,tools,config,hooks,installs);
   const skillWrites=new SkillWrites(runtime);
   const changes = new Changes(store,tools,runtime);
@@ -65,6 +72,7 @@ export async function createApp(options: AppOptions) {
   const watchers = new Map<string,FSWatcher>();
   const pendingChanges = new Map<string,ReturnType<typeof setTimeout>>();
   const recentWrites = new Map<string,{hash:string|null;at:number}>();
+  const buildId = randomUUID();
   const eventStreams = new Set<ServerResponse>();
   const chatStreams = new Map<string,Map<ServerResponse,()=>void>>();
   const removedProjects = new Set<string>();
@@ -224,6 +232,7 @@ export async function createApp(options: AppOptions) {
   app.get('/api/settings',async()=>({...publicSettings(config),...(hooks.textJSON?{protocol:'text-json-v1'}:{}),executionAvailable:true,approvalMode:settings.get().defaultApprovalMode}));
   app.get('/api/provider-settings',async()=>providerSettings.get());
   app.patch('/api/provider-settings',async request=>providerSettings.update(request.body));
+  app.post('/api/provider-settings/reset-budget',async request=>{z.object({}).strict().parse(request.body);return providerSettings.resetBudget();});
   app.get('/api/preferences',async()=>settings.get());
   app.get('/api/system-installs/settings',async()=>installs.view());
   app.patch('/api/system-installs/settings',async request=>{installs.update(request.body);return installs.view();});
@@ -272,19 +281,63 @@ export async function createApp(options: AppOptions) {
   });
   app.get('/api/projects/:id/chats',async request=> {const id = paramId(request.params);store.project(id);return store.chats(id);});
   app.post('/api/projects/:id/chats',async(request,reply)=> {
-    const body = z.object({title:z.string().trim().min(1).max(200).optional(),approvalMode:approvalMode.optional()}).strict().parse(request.body);
+    const body = z.object({
+      title:z.string().trim().min(1).max(200).optional(),
+      approvalMode:approvalMode.optional(),
+      mode:chatMode.optional(),
+      models:chatModelsPatch.optional(),
+    }).strict().parse(request.body);
     const id = paramId(request.params); watchProject(id);
-    return reply.code(201).send(store.createChat(id,body.title ?? 'New chat',body.approvalMode ?? settings.get().defaultApprovalMode));
+    let created = store.createChat(id,body.title ?? 'New chat',body.approvalMode ?? settings.get().defaultApprovalMode);
+    if (body.mode || body.models) {
+      const currentModels = store.chatModels(created.id);
+      const nextAgent = body.models?.agent ?? currentModels.agent;
+      const nextSubagent = body.models?.subagent !== undefined
+        ? (body.models.subagent || nextAgent)
+        : (body.models?.agent && currentModels.subagent === currentModels.agent ? nextAgent : currentModels.subagent);
+      created = store.updateChat(created.id, {
+        ...(body.mode ? { mode: body.mode } : {}),
+        ...(body.models ? { models: { agent: nextAgent, subagent: nextSubagent } } : {}),
+      });
+    }
+    return reply.code(201).send(created);
   });
   app.get('/api/chats/:id',async request=> {installs.expire();const id = paramId(request.params);watchProject(store.chat(id).projectId);return store.detail(id);});
   app.patch('/api/chats/:id',async request=> {
-    const body = z.object({title:z.string().trim().min(1).max(200).optional(),approvalMode:approvalMode.optional()}).strict().parse(request.body);
+    const body = z.object({
+      title:z.string().trim().min(1).max(200).optional(),
+      approvalMode:approvalMode.optional(),
+      mode:chatMode.optional(),
+      models:chatModelsPatch.optional(),
+    }).strict().parse(request.body);
     const id = paramId(request.params), chat = store.chat(id);
-    if (body.approvalMode && body.approvalMode !== chat.approvalMode &&
-        (['running','awaiting_approval'].includes(chat.status) || store.approvals(id).some(item=>item.status==='pending'))) {
-      throw Object.assign(new Error('Pause the chat and resolve pending proposals before changing its approval mode'),{statusCode:409});
+    const changingExecution =
+      (body.approvalMode && body.approvalMode !== chat.approvalMode) ||
+      (body.mode && body.mode !== chat.mode) ||
+      !!body.models;
+    if (changingExecution &&
+        (runtime.queueActive(id) || ['running','awaiting_approval'].includes(chat.status) || store.approvals(id).some(item=>item.status==='pending'))) {
+      throw Object.assign(new Error('Pause the chat and resolve pending proposals before changing its approval mode, mode, or model'),{statusCode:409});
     }
-    return store.updateChat(id,body);
+    const patch: Parameters<Store['updateChat']>[1] = {
+      ...(body.title !== undefined ? { title: body.title } : {}),
+      ...(body.approvalMode !== undefined ? { approvalMode: body.approvalMode } : {}),
+    };
+    if (body.mode && body.mode !== chat.mode) {
+      patch.mode = body.mode;
+      patch.modeVersion = (chat.modeVersion ?? 0) + 1;
+    }
+    if (body.models) {
+      const currentModels = store.chatModels(id);
+      const nextAgent = body.models.agent ?? currentModels.agent;
+      const nextSubagent = body.models.subagent !== undefined
+        ? (body.models.subagent || nextAgent)
+        : (body.models.agent && currentModels.subagent === currentModels.agent ? nextAgent : currentModels.subagent);
+      patch.models = { agent: nextAgent, subagent: nextSubagent };
+    }
+    const updated = store.updateChat(id, patch);
+    if (patch.mode) runtime.syncChatMode(id, patch.mode);
+    return updated;
   });
   app.post('/api/chats/:id/messages',async(request,reply)=> {
     const body = z.object({content:z.string().trim().min(1).max(100000)}).strict().parse(request.body);
@@ -381,7 +434,7 @@ export async function createApp(options: AppOptions) {
     store.changes.on(id,send);
     let batch = store.events(id,cursor);
     while (batch.length) { for (const event of batch) send(event); if (batch.length < 2000) break; batch = store.events(id,cursor); }
-    reply.raw.write(': connected\n\n');
+    reply.raw.write(`event: server_instance\ndata: ${JSON.stringify({buildId})}\n\n: connected\n\n`);
     const heartbeat = setInterval(()=>{if (!reply.raw.destroyed) reply.raw.write(': heartbeat\n\n');},15000);
     const cleanup = () => {clearInterval(heartbeat);store.changes.off(id,send);eventStreams.delete(reply.raw);chatStreams.get(id)?.delete(reply.raw);if (!chatStreams.get(id)?.size) chatStreams.delete(id);};
     if (!chatStreams.has(id)) chatStreams.set(id,new Map());
@@ -390,8 +443,24 @@ export async function createApp(options: AppOptions) {
   });
   const staticRoot = options.staticRoot ?? path.join(installationRoot,'dist/client');
   if (existsSync(staticRoot)) {
-    await app.register(staticFiles,{root:staticRoot,prefix:'/',index:'index.html'});
-    app.setNotFoundHandler((request,reply)=>request.url.startsWith('/api') ? reply.code(404).send({error:'API route not found'}) : reply.sendFile('index.html'));
+    await app.register(staticFiles,{
+      root:staticRoot,
+      prefix:'/',
+      index:'index.html',
+      setHeaders(res, filePath) {
+        if (filePath.endsWith('index.html')) {
+          (res as unknown as { setHeader(name: string, value: string): void }).setHeader(
+            'Cache-Control',
+            'no-cache, no-store, must-revalidate',
+          );
+        }
+      },
+    });
+    app.setNotFoundHandler((request,reply)=>{
+      if (request.url.startsWith('/api')) return reply.code(404).send({error:'API route not found'});
+      reply.header('Cache-Control', 'no-cache, no-store, must-revalidate');
+      return reply.sendFile('index.html');
+    });
   }
   // Persist runtime/goal shutdown before an embedding owner's onClose hook can
   // close its supplied Store. Runtime.close is idempotent for the later hook.

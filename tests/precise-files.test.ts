@@ -117,12 +117,12 @@ describe('known-scope instruction discovery',()=>{
     await expect(readProjectInstructions(tools,root,Array.from({length:101},(_,i)=>`x${i}`))).rejects.toThrow('narrow scope');
     await expect(readProjectInstructions(tools,root,['a/'.repeat(17)+'file'])).rejects.toThrow('depth 16');
   });
-  it('restricts architect maintenance to canonical AGENTS patches in execution mode',async()=>{
+  it('restricts primary agent instruction maintenance to canonical AGENTS patches in execution mode',async()=>{
     const action={name:'maintain_instructions',args:{path:'src/AGENTS.md',baseHash:null,edits:[{startLine:1,deleteCount:0,text:'Commands: npm test\n'}]}};
-    expect(()=>validateAction(action,'architect','execute')).not.toThrow();
-    expect(()=>validateAction(action,'architect','plan')).toThrow();expect(()=>validateAction(action,'coder','execute')).toThrow();
-    expect(()=>validateAction({...action,args:{...action.args,path:'src/code.ts'}},'architect','execute')).toThrow();
-    expect(publishedTools('architect','execute').some(tool=>tool.function.name==='write_file')).toBe(false);
+    expect(()=>validateAction(action,'agent','execute')).not.toThrow();
+    expect(()=>validateAction(action,'agent','plan')).toThrow();expect(()=>validateAction(action,'subagent','execute')).toThrow();
+    expect(()=>validateAction({...action,args:{...action.args,path:'src/code.ts'}},'agent','execute')).toThrow();
+    expect(publishedTools('subagent','execute').some(tool=>tool.function.name==='maintain_instructions')).toBe(false);
     expect(await tools.execute(context,action)).toMatchObject({ok:true});
     expect(await readFile(path.join(root,'src','AGENTS.md'),'utf8')).toBe('Commands: npm test\n');
   });

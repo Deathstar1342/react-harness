@@ -66,7 +66,7 @@ describe('system install runtime and public API',()=>{
     expect((await t.app.inject({method:'PATCH',url:'/api/system-installs/settings',payload:{policy:'ai',reviewerModel:'independent-reviewer',revision:view.revision}})).statusCode).toBe(200);
     await t.start();const item=t.store.installs()[0];expect(item.settings.reviewerModel).toBe('independent-reviewer');expect(item.state).toBe('succeeded');
     expect(t.store.chat(t.chat.id).models).toEqual(models);
-    expect(t.store.getState<any[]>(BUDGET_STATE_KEY,[])).toEqual(expect.arrayContaining([expect.objectContaining({role:'critic',status:'reported',tokens:32})]));
+    expect(t.store.getState<any[]>(BUDGET_STATE_KEY,[])).toEqual(expect.arrayContaining([expect.objectContaining({role:'subagent',status:'reported',tokens:32})]));
     expect(JSON.stringify((await t.app.inject('/api/system-installs/history')).json())).not.toMatch(/PRIVATE_CONFIG_KEY|decisionNonce|control.sock/);
   });
   it('all new mutation endpoints retain host/origin/JSON and strict body restrictions',async()=>{

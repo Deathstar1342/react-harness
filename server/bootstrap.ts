@@ -35,7 +35,7 @@ export async function startBackend(options: BackendOptions = {}) {
   if (runtimeEnv.HARNESS_EXECUTION_MODE !== undefined && runtimeEnv.HARNESS_EXECUTION_MODE !== 'direct') {
     throw new Error('Remove the unsupported HARNESS_EXECUTION_MODE override and run npm start');
   }
-  for (const name of ['HARNESS_WORKSPACE_ROOT','ARCHITECT_PROMPT_FILE','CODER_PROMPT_FILE','CRITIC_PROMPT_FILE']) {
+  for (const name of ['HARNESS_WORKSPACE_ROOT','AGENT_PROMPT_FILE','SUBAGENT_PROMPT_FILE','ARCHITECT_PROMPT_FILE','CODER_PROMPT_FILE']) {
     if (env[name]) runtimeEnv[name] = path.resolve(env[name]!);
   }
   const config = readConfig(runtimeEnv, repository);
@@ -67,7 +67,7 @@ export async function startBackend(options: BackendOptions = {}) {
     const auth = new TransportAuth(lifecycle.instanceId, undefined, !web);
     if (options.buildWeb) await ensureWebBuild(repository, staticRoot, home);
     const promptExtensions = await loadPromptExtensions(config);
-    const provider = new ReloadingProvider(() => ({baseUrl:config.baseUrl, apiKey:config.apiKey, streaming:config.streaming, maxRetries:0}));
+    const provider = new ReloadingProvider(() => ({baseUrl:config.baseUrl, apiKey:config.apiKey, streaming:config.streaming, timeoutMs:config.requestTimeoutMs, maxRetries:0}));
     store = new Store(database);
     markCheckoutState(home);
     ({app} = await createApp({config, provider, store, providerSettingsFile:file, tools,

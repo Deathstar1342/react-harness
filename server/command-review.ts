@@ -27,7 +27,7 @@ export async function reviewWorkspaceCommand(
   const timeout = AbortSignal.timeout(15000);
   const requestSignal = AbortSignal.any([signal,timeout]);
   try {
-    const reply = await complete('critic',{
+    const reply = await complete('subagent',{
       model,
       messages:[{role:'user',content:`${policy}\n\nEvidence to review:\n${evidence}`}],
       maxTokens:512,noRetry:true,signal:requestSignal,

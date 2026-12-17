@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { lstat, readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { createTwoFilesPatch } from 'diff';
 import type { ChangePreview, FileChange, FileChangeSummary, ProjectChanges, ToolService } from '../shared/types.js';
 import { Store } from './store.js';
@@ -7,6 +9,30 @@ import { Runtime } from './runtime.js';
 const conflict = (message: string) => Object.assign(new Error(message),{statusCode:409});
 const summary = ({before: _before,after: _after,destination,...item}: FileChange): FileChangeSummary => ({...item,...(destination ? {destinationPath: destination.after.path} : {})});
 const DIFF_LIMIT = 200_000;
+
+async function readGitBranch(root: string): Promise<string | undefined> {
+  try {
+    const gitEntry = path.join(root, '.git');
+    const info = await lstat(gitEntry);
+    let headPath = path.join(gitEntry, 'HEAD');
+    if (info.isFile()) {
+      const pointer = (await readFile(gitEntry, 'utf8')).trim();
+      if (!pointer.startsWith('gitdir:')) return undefined;
+      headPath = path.join(path.resolve(root, pointer.slice('gitdir:'.length).trim()), 'HEAD');
+    } else if (!info.isDirectory()) {
+      return undefined;
+    }
+    const headInfo = await lstat(headPath);
+    if (!headInfo.isFile() || headInfo.size > 4096) return undefined;
+    const raw = (await readFile(headPath, 'utf8')).trim();
+    if (raw.startsWith('ref: refs/heads/')) return raw.slice('ref: refs/heads/'.length);
+    if (raw.startsWith('ref: ')) return raw.slice('ref: '.length);
+    if (/^[0-9a-f]{40,64}$/i.test(raw)) return raw.slice(0, 7);
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
 export function boundedDiff(filename: string, before: string, after: string, created = false, removed = false): string {
   if (Buffer.byteLength(before) + Buffer.byteLength(after) > DIFF_LIMIT) throw new Error('Diff exceeds the 200 KB review limit. Inspect this file with an external editor; undo is unavailable here.');
   const diff = createTwoFilesPatch(created ? '/dev/null' : filename,removed ? '/dev/null' : filename,before,after,'','',{context:3,timeout:1000});
@@ -24,9 +50,18 @@ export class Changes {
   }
   async list(projectId: string): Promise<ProjectChanges> {
     const root = this.store.project(projectId).path;
-    const result = await this.tools.execute({projectRoot:root,chatId:'changes',agentId:'changes'},{name:'git_status',args:{}});
+    const [result, branch] = await Promise.all([
+      this.tools.execute({projectRoot:root,chatId:'changes',agentId:'changes'},{name:'git_status',args:{}}),
+      readGitBranch(root),
+    ]);
     const history = this.store.fileChanges(projectId);
-    return {git:result.ok ? result.data as ProjectChanges['git'] : [],...(!result.ok ? {gitError:result.output} : {}),history:history.slice(0,100),historyTruncated:history.length>100};
+    return {
+      ...(branch ? { branch } : {}),
+      git: result.ok ? (result.data as ProjectChanges['git']) : [],
+      ...(!result.ok ? { gitError: result.output } : {}),
+      history: history.slice(0, 100),
+      historyTruncated: history.length > 100,
+    };
   }
   async diff(projectId: string, path: string): Promise<{diff:string}> {
     const root = this.store.project(projectId).path;

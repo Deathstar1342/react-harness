@@ -82,9 +82,9 @@ test.skipIf(process.env.HARNESS_UI_FIXTURE !== "1")(
               createdAt: stamp,
             },
             {
-              id: "architect",
+              id: "agent",
               chatId: baseChat.id,
-              role: "architect",
+              role: "agent",
               content:
                 "The proposed greeting is ready for your review. The fixture includes a failed test so you can inspect captured output and traceback.",
               createdAt: stamp,
@@ -204,12 +204,10 @@ test.skipIf(process.env.HARNESS_UI_FIXTURE !== "1")(
         json({
           configured: true,
           models: {
-            architect: "fixture-architect",
-            coder: "fixture-coder",
-            critic: "fixture-critic",
+            agent: "fixture-agent",
+            subagent: "fixture-subagent",
           },
           approvalMode: "balanced",
-          maxParallelCoders: 1,
           platform: "UI fixture",
           protocol: "json",
           limits: {
@@ -217,7 +215,7 @@ test.skipIf(process.env.HARNESS_UI_FIXTURE !== "1")(
             tokensPerMinute: 1500000,
             tokensPerDay: 150000000,
           },
-          contextLimits: { architect: 1000, coder: 1000, critic: 1000 },
+          contextLimits: { agent: 1000, subagent: 1000 },
         });
         return;
       }

@@ -93,7 +93,7 @@ describe('workspace file correctness', () => {
       expect(await tools.inspect(context, action)).toMatchObject({ effect: 'execute', risk: 'elevated' });
     }
     expect((await tools.execute(context, { name: 'write_file', args: { path: 'x', content: 'x' } })).ok).toBe(false);
-    expect((await tools.execute(context, { name: 'delegate', args: {} })).ok).toBe(false);
+    expect((await tools.execute(context, { name: 'spawn_subagent', args: {} })).ok).toBe(false);
     expect((await tools.execute(context, { name: 'run_shell', args: { command: 'pwd', surprise: true } })).ok).toBe(false);
     const controller = new AbortController(); controller.abort();
     expect((await tools.execute({ ...context, signal: controller.signal }, { name: 'write_file', args: { path: 'x', content: 'x', baseHash: null } })).ok).toBe(false);

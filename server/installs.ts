@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import type { AgentRole, InstallRecord, InstallSettings, InstallSettingsView, PackageHelperDecision, PackageHelperRecord, PackageHelperTarget, ToolResult } from '../shared/types.js';
+import type { AgentRole, InstallRecord, InstallSettings, InstallSettingsView, PackageHelperDecision, PackageHelperRecord, PackageHelperTarget, SubagentMode, ToolResult } from '../shared/types.js';
 import type { RuntimeHooks } from './runtime.js';
 import { Store } from './store.js';
 import { PackageHelperClient, PackageHelperError, helperCanonical, helperProtocol } from './package-helper.js';
@@ -24,8 +24,8 @@ export class InstallService {
   private controllers = new Map<string,AbortController>();
   private calls = new Set<Promise<unknown>>();
   private closing = false;
-  constructor(readonly store: Store, critic: string, private complete: NonNullable<RuntimeHooks['complete']>, private connect: () => Promise<InstallHelper> = () => PackageHelperClient.connect(), private now = Date.now, private reviewTimeoutMs = 20000 ) {
-    if (!store.getState(key,null)) store.setState(key,{policy:'ask',reviewerModel:critic,revision:0});
+  constructor(readonly store: Store, reviewerModel: string, private complete: NonNullable<RuntimeHooks['complete']>, private connect: () => Promise<InstallHelper> = () => PackageHelperClient.connect(), private now = Date.now, private reviewTimeoutMs = 20000 ) {
+    if (!store.getState(key,null)) store.setState(key,{policy:'ask',reviewerModel,revision:0});
     for (const item of store.installs()) {
       if (['dispatching','authorizing'].includes(item.state)) this.write({...item,state:'uncertain',recoveryRequired:true,code:'RESTART_REQUIRES_STATUS'});
       else if (pendingStates.has(item.state)) this.stale(item,'RESTART_REQUIRES_NEW_PREVIEW');
@@ -89,11 +89,11 @@ export class InstallService {
     catch { return {...this.settings(),available:false,message:'System installs unavailable. A supported helper must be provisioned separately in the selected Linux environment.',scope:'current-profile-local-linux-target'}; }
   }
   history() { this.expire(); const all=this.store.installs();return {items:all.slice(0,100),truncated:all.length>100}; }
-  create(id: string, chatId: string, frameId: string, role: AgentRole, generation: number, recommendation: unknown) {
+  create(id: string, chatId: string, frameId: string, role: AgentRole, generation: number, recommendation: unknown, subagentMode?: SubagentMode) {
     if (this.closing) throw conflict('Backend is shutting down');
     const chat = this.store.chat(chatId);
     this.store.assertCheckpointSafe(chat.projectId);
-    if (chat.mode === 'plan' || role === 'critic') throw conflict('Planning and review cannot request system installs');
+    if (chat.mode === 'plan' || (role === 'subagent' && subagentMode !== undefined && subagentMode !== 'worker')) throw conflict('Planning and review cannot request system installs');
     if (this.store.installs().some(i=>(i.recoveryRequired || i.state==='dispatching'))) throw conflict('A system install needs recovery or is still running');
     return this.write({id,chatId,projectId:chat.projectId,frameId,role,generation,modeVersion:chat.modeVersion ?? 0,recommendation:packageRecommendation.parse(recommendation),settings:this.settings(),state:'preparing',createdAt:this.now(),updatedAt:this.now(),code:'PREPARING',recoveryRequired:false});
   }

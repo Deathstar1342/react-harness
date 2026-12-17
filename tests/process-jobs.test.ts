@@ -23,10 +23,10 @@ async function fixture(secrets:string[]=[]) {
   store.initializePlanning();
   const args={command:'fixture command',timeoutMs:600000};
   const call=nativeReply('start_process',args).toolCalls![0];
-  const state=nativeState<RunState>({frames:[{id:'architect',role:'architect',messages:[],repairs:0},{id:'coder',role:'coder',messages:[{role:'assistant',content:'',tool_calls:[call]}],repairs:0}],generation:0,steps:0,steering:[],planOnly:false,instructionsHash:null});
+  const state=nativeState<RunState>({frames:[{id:'agent',role:'agent',messages:[],repairs:0},{id:'coder',role:'subagent',subagentMode:'worker',messages:[{role:'assistant',content:'',tool_calls:[call]}],repairs:0}],generation:0,steps:0,steering:[],planOnly:false,instructionsHash:null});
   store.setState(`run:${chat.id}`,state);store.setState(`native:frame:${chat.id}:coder`,state.frames[1].messages);
   const jobs=new ProcessJobs(store,tools,()=>secrets);tools.configureMutationGuard((root,owner)=>jobs.guard(root,owner));
-  const origin:ProcessOrigin={projectId:project.id,chatId:chat.id,frameId:'coder',taskId:'architect',callId:call.id,commandId:'command-id',generation:0,modeVersion:store.chat(chat.id).modeVersion??0,instructionsHash:null,targets:[],approvalMode:'autonomous'};
+  const origin:ProcessOrigin={projectId:project.id,chatId:chat.id,frameId:'coder',taskId:'agent',callId:call.id,commandId:'command-id',generation:0,modeVersion:store.chat(chat.id).modeVersion??0,instructionsHash:null,targets:[],approvalMode:'autonomous'};
   const setup=deferred(),finish=deferred<ToolResult>(),started=deferred();let dispatches=0,context:ToolContext|undefined;
   const execute=vi.spyOn(tools,'execute').mockImplementation(async ctx=>{context=ctx;await setup.promise;try{await ctx.prepareCommand?.();ctx.beforeCommand?.();dispatches++;started.resolve();return await finish.promise;}catch{return {ok:false,output:'Stopped before dispatch',data:{status:'not_started'}};}});
   const close=vi.spyOn(tools,'closeCommandContext').mockResolvedValue(undefined);

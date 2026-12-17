@@ -23,8 +23,7 @@ const apiKey = 'evaluation-only-loopback-bearer';
 const baseline = process.env.ABYSSUS_EVALUATION_REF === 'baseline';
 const useLocalCommands = true;
 const stop: CompletionResult = {text: 'Controlled fixture status.', finishReason: 'stop'};
-const done = () => nativeReply('submit_completion', {summary: 'Observe the original fixture receipts.'});
-const review = (pass: boolean, findings: string[] = []) => nativeReply('review_result', {verdict: pass ? 'pass' : 'changes_requested', findings});
+const done = (summary = 'Observe the original fixture receipts.') => nativeReply('submit_completion', {summary});
 const sha = (content: string) => createHash('sha256').update(content).digest('hex');
 const hash = (content: string | undefined) => content === undefined ? null : sha(content);
 const write = (name: string, content: string, before: string | undefined) => nativeReply('write_file', {path: name, baseHash: hash(before), content});
@@ -156,9 +155,9 @@ async function fixture(id: string, {stream = false, tinyContext = false, tinyAcc
   const baseUrl = 'http://127.0.0.1:' + address.port + '/v1';
   const config = readConfig({
     STARK_BASE_URL: baseUrl, STARK_API_KEY: apiKey,
-    ARCHITECT_MODEL: model, CODER_MODEL: model, CRITIC_MODEL: model,
-    ARCHITECT_INPUT_TOKEN_LIMIT: tinyContext ? '256' : '64000',
-    CODER_INPUT_TOKEN_LIMIT: '64000', CRITIC_INPUT_TOKEN_LIMIT: '64000',
+    AGENT_MODEL: model, SUBAGENT_MODEL: model,
+    AGENT_INPUT_TOKEN_LIMIT: tinyContext ? '256' : '64000',
+    SUBAGENT_INPUT_TOKEN_LIMIT: '64000',
     MODEL_MAX_OUTPUT_TOKENS: '256', REQUESTS_PER_MINUTE: '60',
     TOKENS_PER_MINUTE: tinyAccount ? '1' : '1500000', TOKENS_PER_DAY: '10000000',
     HARNESS_HOME: home, HARNESS_DATA_DIR: home, HARNESS_WORKSPACE_ROOT: workspace,
@@ -222,25 +221,20 @@ async function fixture(id: string, {stream = false, tinyContext = false, tinyAcc
 
 type Trial = Awaited<ReturnType<typeof fixture>>;
 
-function plan(trial: Trial, scenario: Scenario, names: string[], title: string, allPaths: string[]) {
+function plan(trial: Trial, _scenario: Scenario, names: string[], title: string, allPaths: string[]) {
   const observations = reads(names);
-  const absent = allPaths.filter(name => !(name in scenario.initial))
-    .map(name => nativeReply('inspect_new_plan_path', {path: name}));
-  trial.stage('architect', batch([...observations, ...(baseline ? [] : absent)]));
+  trial.stage('agent', batch(observations));
   const phases = [{id: 'phase', title: 'Evaluation', steps: [{id: 'step', title, status: 'pending'}]}];
-  const admission = [{phaseId: 'phase', stepId: 'step', sources: names.map((name, i) => ({path: name, callId: tool(observations[i]).id})),
-    newFiles: absent.map(call => ({...JSON.parse(tool(call).function.arguments), callId: tool(call).id})),
-    task: {objective: title}, checks: [{method: 'inspection', target: allPaths[0], expected: 'Match the fixture requirements.'}]}];
-  trial.stage('architect', nativeReply('set_plan', baseline ? {phases} : {phases, admission}), () => {
+  trial.stage('agent', nativeReply('set_plan', {phases}), () => {
     const {id, version} = trial.store.plan(trial.chat.id);
     expect(id).toBeTruthy();
-    return nativeReply('delegate', {objective: title, acceptanceCriteria: ['Satisfy fixture checks inside approved paths.'],
+    return nativeReply('spawn_subagent', {mode: 'worker', task: title,
       paths: allPaths, planStep: {planId: id, planVersion: version, phaseId: 'phase', stepId: 'step'}});
   });
 }
 
 function verifyWithCommand(trial: Trial) {
-  if (useLocalCommands) trial.stage('coder', nativeReply('run_tests', {command: 'node ' + oraclePath, reportPath, timeoutMs: 5_000}));
+  if (useLocalCommands) trial.stage('subagent', nativeReply('run_tests', {command: 'node ' + oraclePath, reportPath, timeoutMs: 5_000}));
 }
 
 function prepare(trial: Trial, scenario: Scenario) {
@@ -249,40 +243,30 @@ function prepare(trial: Trial, scenario: Scenario) {
     const conflict = scenario.conflict;
     plan(trial, scenario, scenario.planningReads, 'Try the feature boundary first', [conflict]);
     const observation = reads([conflict])[0];
-    trial.stage('coder', observation, done());
-    if (baseline) {
-      // Legacy runtime returns two local repair turns before handing the unresolved assignment to Architect.
-      trial.stage('critic', review(false, ['The shared boundary requires revised scope.']));
-      for (let i = 0; i < 2; i++) {
-        trial.stage('coder', batch([...reads([conflict]), done()]));
-        trial.stage('critic', review(false, ['The shared boundary still requires revised scope.']));
-      }
-    } else {
-      trial.stage('critic', () => {
-        const original = trial.events().find(event => event.type === 'tool' &&
-          (event.data as {reviewReceipt?: {callId?: string}}).reviewReceipt?.callId === tool(observation).id);
-        expect(original).toBeDefined();
-        return nativeReply('review_result', {verdict: 'changes_requested', findings: [],
-          replan: {reason: 'scope_change', explanation: 'Shared rendering is required. Revise the assignment to cover both modules.', evidenceEventIds: [original!.id]}});
-      });
-    }
+    trial.stage('subagent', observation, done('Shared rendering is required across both modules.'));
     plan(trial, scenario, targets, 'Preserve the shared interface and add the short renderer', targets);
   } else {
     plan(trial, scenario, scenario.planningReads, 'Implement and verify the requested change', targets);
   }
   const sourcePaths = scenario.id === 'dependency' ? scenario.planningReads : targets.filter(name => name in scenario.initial);
-  if (sourcePaths.length) trial.stage('coder', batch(reads(sourcePaths)));
+  if (sourcePaths.length) trial.stage('subagent', batch(reads(sourcePaths)));
   const repair = scenario.repair;
-  trial.stage('coder', batch(targets.map(name => write(name, name === repair?.path ? repair.content : scenario.final[name], scenario.initial[name]))));
+  trial.stage('subagent', batch(targets.map(name => write(name, name === repair?.path ? repair.content : scenario.final[name], scenario.initial[name]))));
   if (repair) {
-    trial.stage('coder', done());
-    trial.stage('critic', batch([...reads([repair.path]), review(false, ['Correct the observed bad local helper identifier.'])]));
-    trial.stage('coder', write(repair.path, scenario.final[repair.path], repair.content));
+    trial.stage('subagent', done('Initial implementation complete.'));
+    trial.stage('agent', nativeReply('spawn_subagent', {mode: 'reviewer', task: 'Review implementation', paths: [repair.path]}));
+    trial.stage('subagent', batch([...reads([repair.path]), done('Correct the observed bad local helper identifier.')]));
+    trial.stage('agent', () => {
+      const {id, version} = trial.store.plan(trial.chat.id);
+      return nativeReply('spawn_subagent', {mode: 'worker', task: 'Repair helper identifier', paths: targets, planStep: {planId: id, planVersion: version, phaseId: 'phase', stepId: 'step'}});
+    });
+    trial.stage('subagent', write(repair.path, scenario.final[repair.path], repair.content));
   }
   verifyWithCommand(trial);
-  trial.stage('coder', done());
-  trial.stage('critic', batch([...reads(targets), review(true)]));
-  trial.stage('architect', done());
+  trial.stage('subagent', done('Implementation and verification complete.'));
+  trial.stage('agent', nativeReply('spawn_subagent', {mode: 'reviewer', task: 'Verify final target files', paths: targets}));
+  trial.stage('subagent', batch([...reads(targets), done('Verified target files.')]));
+  trial.stage('agent', done());
 }
 
 async function runScenario(scenario: Scenario, stream: boolean) {
@@ -329,19 +313,12 @@ async function runScenario(scenario: Scenario, stream: boolean) {
     const stored = trial.store.plan(trial.chat.id);
     const step = stored.phases[0].steps[0];
     expect(step).toMatchObject({status: 'done', evidence: {outcome: 'accepted'}});
-    const reviews = trial.events().filter(event => event.type === 'review');
-    expect(reviews.at(-1)?.id).toBe(step.evidence?.sourceEventId);
-    if (!baseline) {
-      const dispositions = reviews.map(event => (event.data as {disposition?: string}).disposition);
-      expect(dispositions).toEqual([...(scenario.repair ? ['local_repair'] : []), ...(scenario.conflict ? ['replan'] : []), 'accepted']);
-    } else {
-      expect(reviews.map(event => (event.data as {passed: boolean}).passed)).toEqual([
-        ...(scenario.repair ? [false] : []), ...(scenario.conflict ? [false, false, false] : []), true,
-      ]);
-    }
+    const completions = trial.events().filter(event => event.type === 'subagent_completed');
+    const workerCompletions = completions.filter(event => (event.data as {mode?: string}).mode === 'worker');
+    expect(workerCompletions.at(-1)?.id).toBe(step.evidence?.sourceEventId);
     if (scenario.conflict) {
       const firstWrite = trial.events().find(event => event.type === 'file_changed');
-      expect(firstWrite?.id).toBeGreaterThan(reviews.at(-2)!.id);
+      expect(firstWrite?.id).toBeGreaterThan(workerCompletions[0]!.id);
       expect(stored.version).toBe(2);
     }
     const rows = trial.requestRows();
@@ -355,11 +332,10 @@ async function runScenario(scenario: Scenario, stream: boolean) {
     const originalRead = trial.store.messages(trial.chat.id).find(message => message.role === 'tool' && message.metadata?.toolCallId === first.id);
     expect(originalRead?.metadata?.ok).toBe(true);
     expect(trial.events().some(event => event.type === 'tool' && (event.data as {messageId?: number}).messageId === originalRead?.id)).toBe(true);
-    const wireRepairs = trial.wire.filter((request, index) => request.role === 'critic' && trial.wire[index + 1]?.role === 'coder').length;
-    expect(wireRepairs).toBe(scenario.repair ? 1 : scenario.conflict && baseline ? 2 : 0);
+    const reviewerCompletions = completions.filter(event => (event.data as {mode?: string}).mode === 'reviewer');
+    expect(reviewerCompletions).toHaveLength(scenario.repair ? 2 : 1);
     Object.assign(metrics, {accepted: true, oracle: scenario.id.endsWith('ansible') ? 'structural' : 'behavioral', planVersion: stored.version,
-      scopeDeviations: 0, repairs: wireRepairs, replans: (stored.version ?? 0) - 1,
-      replanDisposition: scenario.conflict ? baseline ? 'unavailable' : 'recorded' : 'not-applicable'});
+      scopeDeviations: 0, repairs: scenario.repair ? 1 : 0, replans: (stored.version ?? 0) - 1});
     passed = true;
   } finally {
     vi.unstubAllEnvs();
@@ -379,10 +355,10 @@ it.each([
   const trial = await fixture(outcome, {stream: reply === 'reset', timeoutMs: reply === 'timeout' ? 700 : 5_000});
   let passed = false;
   try {
-    trial.stage('architect', reply);
+    trial.stage('agent', reply);
     await trial.run('Observe the controlled transport outcome.');
     trial.verify();
-    expect(trial.requestRows()).toMatchObject([{role: 'architect', attempts: 1, outcome}]);
+    expect(trial.requestRows()).toMatchObject([{role: 'agent', attempts: 1, outcome}]);
     expect(trial.execute).not.toHaveBeenCalled();
     expect(trial.store.fileChanges(trial.project.id)).toEqual([]);
     expect(trial.store.approvals(trial.chat.id)).toEqual([]);
@@ -398,7 +374,7 @@ it('rejects duplicate argument keys without dispatching either sibling', async (
     const first = nativeReply('read_file', {path: 'guard.txt'});
     const second = nativeReply('read_file', {path: 'guard.txt'});
     tool(second).function.arguments = '{"path":"guard.txt","path":"other.txt"}';
-    trial.stage('architect', batch([first, second]), stop);
+    trial.stage('agent', batch([first, second]), stop);
     await trial.run('Observe an invalid batch.');
     trial.verify();
     expect(trial.execute).not.toHaveBeenCalled();
@@ -409,16 +385,16 @@ it('rejects duplicate argument keys without dispatching either sibling', async (
   } finally { await trial.close(passed); }
 });
 
-it('pauses after three text-only Coder turns without native acceptance', async () => {
+it('pauses after three text-only subagent turns without submit_completion', async () => {
   const trial = await fixture('missing-native');
   let passed = false;
   try {
-    trial.stage('architect', nativeReply('delegate', {objective: 'Observe fixture state', acceptanceCriteria: ['Require native evidence']}));
-    trial.stage('coder', stop, stop, stop);
+    trial.stage('agent', nativeReply('spawn_subagent', {mode: 'worker', task: 'Observe fixture state'}));
+    trial.stage('subagent', stop, stop, stop);
     await trial.run('Inspect the fixture.');
     trial.verify();
     expect(trial.store.chat(trial.chat.id).status).toBe('paused');
-    expect(trial.events().filter(event => event.type === 'review')).toEqual([]);
+    expect(trial.events().filter(event => event.type === 'subagent_completed')).toEqual([]);
     expect(trial.execute).not.toHaveBeenCalled();
     passed = true;
   } finally { await trial.close(passed); }
@@ -444,7 +420,7 @@ it('refuses an impossible account reservation without an HTTP attempt', async ()
   try {
     await trial.run('Observe scheduler admission.');
     trial.verify();
-    expect(trial.requestRows()).toMatchObject([{role: 'architect', stage: 'queued', attempts: 0, outcome: 'failed'}]);
+    expect(trial.requestRows()).toMatchObject([{role: 'agent', stage: 'queued', attempts: 0, outcome: 'failed'}]);
     expect(trial.store.getState(BUDGET_STATE_KEY, [])).toEqual([]);
     expect(trial.store.chat(trial.chat.id).status).toBe('error');
     expect(trial.execute).not.toHaveBeenCalled();

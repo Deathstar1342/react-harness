@@ -23,7 +23,7 @@ async function fixture() {
   await writeFile(path.join(root,'keep.txt'),'user files');
   const config=readConfig({HARNESS_DATA_DIR:path.join(temp,'data'),HARNESS_WORKSPACE_ROOT:path.join(temp,'workspace'),STARK_BASE_URL:'http://localhost/v1',STARK_API_KEY:'test'});
   const filename=path.join(config.dataDir,'state.sqlite'),store=new Store(filename),tools=new WorkspaceTools();
-  const provider:ModelProvider={models:async()=>[],complete:async()=>(nativeReply('submit_completion',{summary:'Done'},'Done'))};
+  const provider:ModelProvider={models:async()=>[],complete:async()=>({text:'Done',finishReason:'stop'})};
   const hooks={instructions:()=>''};
   const runtime=new Runtime(store,provider,tools,config,hooks),locations=new WorkspaceLocations(store,config.workspaceRoot),cleanup=vi.fn();
   const removal=new Removal(store,runtime,tools,config,locations,cleanup);
@@ -32,7 +32,7 @@ async function fixture() {
   const disk=()=>removal.project(project.id,{mode:'disk',...removal.preview(project.id)});
   return {temp,root,config,filename,store,tools,provider,hooks,runtime,locations,cleanup,removal,project,chat,disk};
 }
-const paused:RunState={frames:[{id:'frame',role:'architect',messages:[],repairs:0}],steering:[],generation:0,steps:0,planOnly:false};
+const paused:RunState={frames:[{id:'frame',role:'agent',messages:[],repairs:0}],steering:[],generation:0,steps:0,planOnly:false};
 
 it.each(['expiry','path swap'])('revalidates disk authorization after deferred command drain: %s',async(kind)=>{
   const t=await fixture();let release!:()=>void,entered!:()=>void;
@@ -278,24 +278,21 @@ it('an awaited watcher callback cannot notify or revive a removed project',async
   release();await new Promise(resolve=>setTimeout(resolve,250));expect(notify).not.toHaveBeenCalled();expect(t.store.projects()).toEqual([]);
 });
 
-it.skipIf(process.platform!=='linux')('scoped PTY cleanup preserves sibling sessions and refuses active/background commands',async()=>{
-  const t=await fixture(),context={projectRoot:t.root,chatId:t.chat.id,agentId:'coder'},sibling={...context,chatId:'sibling'};
+it.skipIf(process.platform!=='linux')('scoped command cleanup preserves sibling chats/projects and refuses active commands',async()=>{
+  const t=await fixture(),context={projectRoot:t.root,chatId:t.chat.id,agentId:'agent'},sibling={...context,chatId:'sibling'};
   const otherRoot=path.join(t.temp,'another-project');await mkdir(otherRoot);const otherProject={...context,projectRoot:otherRoot};
   const shell=(command:string)=>({name:'run_shell',args:{command}});
-  expect((await t.tools.execute(context,shell('export REMOVAL_TEST=first'))).ok).toBe(true);
-  expect((await t.tools.execute(sibling,shell('export REMOVAL_TEST=sibling'))).ok).toBe(true);
-  expect((await t.tools.execute(otherProject,shell('export REMOVAL_TEST=other-project'))).ok).toBe(true);
+  expect((await t.tools.execute(context,shell('printf "%s" "first"'))).output).toContain('first');
+  expect((await t.tools.execute(sibling,shell('printf "%s" "sibling"'))).output).toContain('sibling');
+  expect((await t.tools.execute(otherProject,shell('printf "%s" "other-project"'))).output).toContain('other-project');
   await expect(t.removal.project(t.project.id,{mode:'disk',canonicalPath:t.root,confirmationToken:'invalid'})).rejects.toThrow('confirmation');
-  expect((await t.tools.execute(context,shell('printf "%s" "$REMOVAL_TEST"'))).output).toContain('first');
   await t.tools.removeScope(t.root,t.chat.id,()=>{});
-  expect((await t.tools.execute(context,shell('printf "%s" "${REMOVAL_TEST-fresh}"'))).output).toContain('fresh');
-  expect((await t.tools.execute(sibling,shell('printf "%s" "$REMOVAL_TEST"'))).output).toContain('sibling');
-  const running=t.tools.execute(context,shell('sleep 0.2'));await expect(t.tools.removeScope(t.root,undefined,()=>{})).rejects.toThrow('mutation');await running;
-  expect((await t.tools.execute(context,shell('sleep 30 &'))).ok).toBe(true);
-  await expect(t.tools.removeScope(t.root,undefined,()=>{})).rejects.toThrow('background');
-  expect((await t.tools.execute(context,shell('kill $(jobs -pr); wait'))).ok).toBe(true);
+  expect((await t.tools.execute(sibling,shell('printf "%s" "sibling"'))).output).toContain('sibling');
+  const running=t.tools.execute(context,shell('sleep 0.2'));
+  await expect(t.tools.removeScope(t.root,undefined,()=>{})).rejects.toThrow(/pending|running|mutation/);
+  await running;
   await t.tools.removeScope(t.root,undefined,()=>{});
-  expect((await t.tools.execute(otherProject,shell('printf "%s" "$REMOVAL_TEST"'))).output).toContain('other-project');
+  expect((await t.tools.execute(otherProject,shell('printf "%s" "other-project"'))).output).toContain('other-project');
 });
 
 it('command executor refuses a queued command before a child process is created',async()=>{

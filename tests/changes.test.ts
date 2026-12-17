@@ -26,7 +26,7 @@ async function setup() {
   const store = new Store(filename);
   const tools = new WorkspaceTools();
   const config = readConfig({STARK_BASE_URL:'http://localhost/v1',STARK_API_KEY:'test'});
-  const provider: ModelProvider = {models:async()=>[],complete:async()=>(nativeReply('submit_completion',{summary:'Done'},'Done'))};
+  const provider: ModelProvider = {models:async()=>[],complete:async()=>({text:'Done',finishReason:'stop'})};
   const hooks = {instructions:()=>''};
   const runtime = new Runtime(store,provider,tools,config,hooks);
   const changes = new Changes(store,tools,runtime);
@@ -52,7 +52,7 @@ it('restores a write, preserves staged and unrelated work, and notifies every ch
   const index=t.git('show',':file.txt');
   const other=t.store.createChat(t.project.id,'Other','review');
   t.store.updateChat(other.id,{status:'paused'});
-  const state:RunState={frames:[{id:'coder',role:'coder',messages:[],repairs:0,pending:{id:'pending',stage:'prepared',approvalId:'approval',action:{name:'write_file',args:{}}}}],steering:[],generation:0,steps:0,planOnly:false};
+  const state:RunState={frames:[{id:'coder',role:'agent',messages:[],repairs:0,pending:{id:'pending',stage:'prepared',approvalId:'approval',action:{name:'write_file',args:{}}}}],steering:[],generation:0,steps:0,planOnly:false};
   t.store.setState(`run:${other.id}`,nativeState(state));
   t.store.approval({id:'approval',chatId:other.id,agentId:'coder',action:{name:'write_file',args:{}},inspection:{effect:'write',risk:'routine',description:''},status:'approved',createdAt:''});
   const c=await t.record();await writeFile(path.join(t.projectRoot,'manual.txt'),'untouched');
@@ -207,7 +207,7 @@ it('API requires an exact preview, rejects cross-origin/replacement content, and
 it('runtime records successful writes exactly once, retains the before snapshot before dispatch and survives done replay',async()=>{
   const t=await setup();await writeFile(path.join(t.projectRoot,'file.txt'),'original');
   const pending={id:randomUUID(),stage:'prepared' as const,instructionsHash:null,action:{name:'write_file',args:{path:'file.txt',content:'agent',baseHash:hash('original')}}};
-  const state:RunState={frames:[{id:'coder',role:'coder',messages:[],repairs:0,pending}],instructionsHash:null,steering:[],steps:0,generation:0,planOnly:false};
+  const state:RunState={frames:[{id:'coder',role:'agent',messages:[],repairs:0,pending}],instructionsHash:null,steering:[],steps:0,generation:0,planOnly:false};
   t.store.setState(`run:${t.chat.id}`,nativeState(state));
   const execute=t.tools.execute.bind(t.tools);let calls=0;
   t.tools.execute=async(ctx,action)=>{
@@ -217,8 +217,7 @@ it('runtime records successful writes exactly once, retains the before snapshot 
     expect(t.store.getState<RunState>(`run:${t.chat.id}`,state).frames[0].pending?.stage).toBe('executing');
     return execute(ctx,action);
   };
-  const replies=[nativeReply('submit_completion',{summary:'Done'},'Done'),{version:1,type:'action',message:'',action:{name:'review_result',args:{verdict:'pass',findings:[]}}}];
-  t.provider.complete=async()=>({text:JSON.stringify(replies.shift())});
+  t.provider.complete=async()=>({text:'Done',finishReason:'stop'});
   await t.runtime.control(t.chat.id,'resume');await t.runtime.wait(t.chat.id);
   const change=t.store.fileChange(t.project.id,pending.id);
   expect(change.status).toBe('confirmed');expect(change.after.content).toBe('agent');expect(calls).toBe(1);
@@ -232,7 +231,7 @@ it('runtime records successful writes exactly once, retains the before snapshot 
 
 it('runtime never promotes a crash after filesystem mutation to confirmed or repeats the write',async()=>{
   const t=await setup(),c=await t.record('before','after','file.txt','recording');
-  const state:RunState={frames:[{id:'coder',role:'coder',messages:[],repairs:0,pending:{id:c.id,stage:'executing',action:{name:'write_file',args:{path:c.path,content:c.after.content,baseHash:c.before.hash}}}}],steering:[],generation:0,steps:0,planOnly:false};
+  const state:RunState={frames:[{id:'coder',role:'agent',messages:[],repairs:0,pending:{id:c.id,stage:'executing',action:{name:'write_file',args:{path:c.path,content:c.after.content,baseHash:c.before.hash}}}}],steering:[],generation:0,steps:0,planOnly:false};
   t.store.setState(`run:${t.chat.id}`,nativeState(state));t.store.recover();
   const spy=vi.spyOn(t.tools,'execute');
   await t.runtime.control(t.chat.id,'resume');await t.runtime.wait(t.chat.id);
@@ -245,7 +244,7 @@ it('runtime records a safe dirty-buffer rejection without claiming that a write 
   const t=await setup();await writeFile(path.join(t.projectRoot,'file.txt'),'old');
   t.tools.setDirty(t.projectRoot,'file.txt','human',true);
   const pending={id:randomUUID(),stage:'prepared' as const,instructionsHash:null,action:{name:'write_file',args:{path:'file.txt',content:'new',baseHash:hash('old')}}};
-  const state:RunState={frames:[{id:'coder',role:'coder',messages:[],repairs:0,pending}],instructionsHash:null,steering:[],steps:0,generation:0,planOnly:false};
+  const state:RunState={frames:[{id:'coder',role:'agent',messages:[],repairs:0,pending}],instructionsHash:null,steering:[],steps:0,generation:0,planOnly:false};
   t.store.setState(`run:${t.chat.id}`,nativeState(state));
   await t.runtime.control(t.chat.id,'resume');await t.runtime.wait(t.chat.id);
   expect(t.store.fileChange(t.project.id,pending.id).status).toBe('rejected');
@@ -271,7 +270,7 @@ it.each([false,true])('rechecks a lease acquired during final filesystem validat
 it('rechecks M9 guidance after the new snapshot read and discards the superseded write',async()=>{
   const t=await setup();await writeFile(path.join(t.projectRoot,'file.txt'),'old');
   const pending={id:randomUUID(),stage:'prepared' as const,instructionsHash:null,action:{name:'write_file',args:{path:'file.txt',content:'new',baseHash:hash('old')}}};
-  const state:RunState={frames:[{id:'coder',role:'coder',messages:[],repairs:0,pending}],instructionsHash:null,steering:[],steps:0,generation:0,planOnly:false};
+  const state:RunState={frames:[{id:'coder',role:'agent',messages:[],repairs:0,pending}],instructionsHash:null,steering:[],steps:0,generation:0,planOnly:false};
   t.store.setState(`run:${t.chat.id}`,nativeState(state));
   const read=t.tools.read.bind(t.tools);
   t.tools.read=async(root,file)=>{const result=await read(root,file);if(file==='file.txt') await writeFile(path.join(root,'AGENTS.md'),'Changed guidance');return result;};

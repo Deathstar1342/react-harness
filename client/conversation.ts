@@ -3,8 +3,10 @@ import type { Message, RunEvent } from '../shared/types';
 export const isToolProblem = (message: Message) => message.role === 'tool' && (message.metadata?.ok === false ||
   ['uncertain', 'interrupted', 'failed'].includes(String(message.metadata?.commandStatus)));
 
+export const isPrimaryReplyRole = (role: string) => role === 'agent' || role === 'architect';
+
 export const visibleMessages = (messages: Message[], debug: boolean) => debug ? messages
-  : messages.filter(message => ['user', 'architect', 'system'].includes(message.role) || isToolProblem(message));
+  : messages.filter(message => ['user', 'agent', 'architect', 'system'].includes(message.role as string) || isToolProblem(message));
 
 /** Deduplicate only exact durable identities. Legacy unlinked evidence stays visible. */
 export function conversationErrors(events: RunEvent[], messages: Message[] = []): { id: number; message: string }[] {
